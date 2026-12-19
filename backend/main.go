@@ -1,0 +1,768 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const sessionCookieName = "session_token"
+
+var (
+	videoExts = map[string]bool{
+		".mp4":  true,
+		".m4v":  true,
+		".webm": true,
+		".mkv":  true,
+		".mov":  true,
+		".avi":  true,
+		".ogv":  true,
+	}
+
+	imageExts = map[string]bool{
+		".jpg":  true,
+		".jpeg": true,
+		".png":  true,
+		".webp": true,
+	}
+
+	genericVideoNames = map[string]bool{
+		"video":    true,
+		"filme":    true,
+		"movie":    true,
+		"episodio": true,
+		"episode":  true,
+		"main":     true,
+	}
+)
+
+type CollectionConfig struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type Config struct {
+	FrontendRoot string             `json:"frontend_root"`
+	CatalogCache string             `json:"catalog_cache"`
+	Port         string             `json:"port"`
+	SecureCookie bool               `json:"secure_cookie"`
+	Collections  []CollectionConfig `json:"collections"`
+	Users        []User             `json:"users"`
+}
+
+type User struct {
+	Username    string   `json:"username"`
+	Password    string   `json:"password"`
+	Collections []string `json:"collections"`
+}
+
+type VideoItem struct {
+	Title string `json:"title"`
+	Path  string `json:"path"`
+	Cover string `json:"cover,omitempty"`
+}
+
+type Collection struct {
+	Name  string      `json:"name"`
+	Items []VideoItem `json:"items"`
+}
+
+type CatalogResponse struct {
+	Username    string       `json:"username"`
+	UpdatedAt   string       `json:"updated_at,omitempty"`
+	Collections []Collection `json:"collections"`
+}
+
+type CatalogCacheFile struct {
+	UpdatedAt   time.Time              `json:"updated_at"`
+	Collections map[string][]VideoItem `json:"collections"`
+}
+
+type LoginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type Server struct {
+	cfg             Config
+	frontendRoot    string
+	cachePath       string
+	collections     map[string]string // nome -> caminho absoluto
+	collectionOrder []string
+
+	sessionsMu sync.RWMutex
+	sessions   map[string]User
+
+	catalogMu sync.RWMutex
+	catalog   CatalogCacheFile
+
+	rescanMu sync.Mutex
+}
+
+func resolvePath(baseDir, p string) (string, error) {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(baseDir, p)
+	}
+	return filepath.Abs(p)
+}
+
+func loadConfig(configPath string) (Config, string, string, map[string]string, []string, error) {
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		return Config{}, "", "", nil, nil, err
+	}
+
+	var cfg Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return Config{}, "", "", nil, nil, err
+	}
+
+	if cfg.Port == "" {
+		cfg.Port = "8096"
+	}
+	if cfg.CatalogCache == "" {
+		cfg.CatalogCache = "catalog-cache.json"
+	}
+
+	baseDir := filepath.Dir(configPath)
+
+	frontendRoot, err := resolvePath(baseDir, cfg.FrontendRoot)
+	if err != nil {
+		return Config{}, "", "", nil, nil, err
+	}
+
+	cachePath, err := resolvePath(baseDir, cfg.CatalogCache)
+	if err != nil {
+		return Config{}, "", "", nil, nil, err
+	}
+
+	collections := make(map[string]string, len(cfg.Collections))
+	order := make([]string, 0, len(cfg.Collections))
+	for _, c := range cfg.Collections {
+		name := strings.TrimSpace(c.Name)
+		if name == "" || c.Path == "" {
+			continue
+		}
+		if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+			return Config{}, "", "", nil, nil, errors.New("nome de coleção inválido: " + name)
+		}
+		absPath, err := resolvePath(baseDir, c.Path)
+		if err != nil {
+			return Config{}, "", "", nil, nil, err
+		}
+		if _, exists := collections[name]; !exists {
+			order = append(order, name)
+		}
+		collections[name] = absPath
+	}
+
+	return cfg, frontendRoot, cachePath, collections, order, nil
+}
+
+func newServer(cfg Config, frontendRoot, cachePath string, collections map[string]string, order []string) *Server {
+	return &Server{
+		cfg:             cfg,
+		frontendRoot:    frontendRoot,
+		cachePath:       cachePath,
+		collections:     collections,
+		collectionOrder: order,
+		sessions:        make(map[string]User),
+		catalog: CatalogCacheFile{
+			Collections: make(map[string][]VideoItem),
+		},
+	}
+}
+
+func (s *Server) loadCatalogCache() error {
+	data, err := os.ReadFile(s.cachePath)
+	if err != nil {
+		return err
+	}
+
+	var cache CatalogCacheFile
+	if err := json.Unmarshal(data, &cache); err != nil {
+		return err
+	}
+	if cache.Collections == nil {
+		cache.Collections = make(map[string][]VideoItem)
+	}
+
+	s.catalogMu.Lock()
+	s.catalog = cache
+	s.catalogMu.Unlock()
+	return nil
+}
+
+func (s *Server) saveCatalogCache(cache CatalogCacheFile) error {
+	if err := os.MkdirAll(filepath.Dir(s.cachePath), 0o755); err != nil {
+		return err
+	}
+
+	data, err := json.MarshalIndent(cache, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	tmpPath := s.cachePath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, s.cachePath)
+}
+
+func (s *Server) rescanAll() (CatalogCacheFile, error) {
+	s.rescanMu.Lock()
+	defer s.rescanMu.Unlock()
+
+	newCols := make(map[string][]VideoItem, len(s.collectionOrder))
+	for _, name := range s.collectionOrder {
+		root := s.collections[name]
+		items, err := scanCollectionDir(name, root)
+		if err != nil {
+			log.Printf("erro ao escanear coleção %q (%s): %v", name, root, err)
+			newCols[name] = []VideoItem{}
+			continue
+		}
+		newCols[name] = items
+	}
+
+	cache := CatalogCacheFile{
+		UpdatedAt:   time.Now().UTC(),
+		Collections: newCols,
+	}
+
+	if err := s.saveCatalogCache(cache); err != nil {
+		log.Printf("aviso: falha ao persistir cache em %q: %v", s.cachePath, err)
+	}
+
+	s.catalogMu.Lock()
+	s.catalog = cache
+	s.catalogMu.Unlock()
+
+	return cache, nil
+}
+
+func (s *Server) initCatalog() {
+	if err := s.loadCatalogCache(); err == nil {
+		s.catalogMu.RLock()
+		n := len(s.catalog.Collections)
+		updated := s.catalog.UpdatedAt
+		s.catalogMu.RUnlock()
+		log.Printf("Cache carregado de %s (%d coleções, atualizado em %s)", s.cachePath, n, updated.Format(time.RFC3339))
+		return
+	} else if !errors.Is(err, os.ErrNotExist) {
+		log.Printf("aviso: cache inválido em %s (%v), executando nova varredura...", s.cachePath, err)
+	} else {
+		log.Printf("Cache não encontrado em %s, executando varredura inicial...", s.cachePath)
+	}
+
+	cache, _ := s.rescanAll()
+	log.Printf("Varredura inicial concluída (%d coleções).", len(cache.Collections))
+}
+
+func generateToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+func (s *Server) isHTTPS(r *http.Request) bool {
+	if s.cfg.SecureCookie || r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+func (s *Server) getSessionUser(r *http.Request) (User, string, bool) {
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil || cookie.Value == "" {
+		return User{}, "", false
+	}
+
+	s.sessionsMu.RLock()
+	user, ok := s.sessions[cookie.Value]
+	s.sessionsMu.RUnlock()
+	return user, cookie.Value, ok
+}
+
+func userHasCollection(user User, collection string) bool {
+	for _, c := range user.Collections {
+		if c == collection {
+			return true
+		}
+	}
+	return false
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+		return
+	}
+
+	var req LoginRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON inválido"})
+		return
+	}
+
+	var matched *User
+	for i := range s.cfg.Users {
+		u := &s.cfg.Users[i]
+		userMatch := subtle.ConstantTimeCompare([]byte(u.Username), []byte(req.Username)) == 1
+		passMatch := subtle.ConstantTimeCompare([]byte(u.Password), []byte(req.Password)) == 1
+		if userMatch && passMatch {
+			matched = u
+			break
+		}
+	}
+
+	if matched == nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Usuário ou senha inválidos"})
+		return
+	}
+
+	token, err := generateToken()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Erro ao criar sessão"})
+		return
+	}
+
+	s.sessionsMu.Lock()
+	s.sessions[token] = *matched
+	s.sessionsMu.Unlock()
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isHTTPS(r),
+	})
+
+	writeJSON(w, http.StatusOK, map[string]string{"username": matched.Username})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+		return
+	}
+
+	if _, token, ok := s.getSessionUser(r); ok {
+		s.sessionsMu.Lock()
+		delete(s.sessions, token)
+		s.sessionsMu.Unlock()
+	}
+
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.isHTTPS(r),
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0),
+	})
+
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func encodeMediaURL(collectionName, relPathInsideCollection string) string {
+	slashPath := filepath.ToSlash(relPathInsideCollection)
+	parts := strings.Split(slashPath, "/")
+	escaped := make([]string, 0, len(parts)+1)
+	escaped = append(escaped, url.PathEscape(collectionName))
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		escaped = append(escaped, url.PathEscape(part))
+	}
+	return "/media/" + strings.Join(escaped, "/")
+}
+
+func findCoverForVideo(videoName string, images []string, videoCountInDir int) string {
+	if len(images) == 0 {
+		return ""
+	}
+
+	videoBase := strings.ToLower(strings.TrimSuffix(videoName, filepath.Ext(videoName)))
+	var coverMatch, posterMatch string
+
+	for _, img := range images {
+		imgBase := strings.ToLower(strings.TrimSuffix(img, filepath.Ext(img)))
+		if imgBase == videoBase {
+			return img
+		}
+		if imgBase == "cover" && coverMatch == "" {
+			coverMatch = img
+		}
+		if imgBase == "poster" && posterMatch == "" {
+			posterMatch = img
+		}
+	}
+
+	if coverMatch != "" {
+		return coverMatch
+	}
+	if posterMatch != "" {
+		return posterMatch
+	}
+	if videoCountInDir == 1 {
+		return images[0]
+	}
+	return ""
+}
+
+func deriveTitle(videoPath, collectionRoot string) string {
+	fileName := filepath.Base(videoPath)
+	base := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+	if genericVideoNames[strings.ToLower(strings.TrimSpace(base))] {
+		parent := filepath.Dir(videoPath)
+		if parent != collectionRoot && parent != "." && parent != string(filepath.Separator) {
+			return filepath.Base(parent)
+		}
+	}
+	return base
+}
+
+func scanCollectionDir(collectionName, collectionRoot string) ([]VideoItem, error) {
+	info, err := os.Stat(collectionRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []VideoItem{}, nil
+		}
+		return nil, err
+	}
+	if !info.IsDir() {
+		return []VideoItem{}, nil
+	}
+
+	type dirContent struct {
+		videos []string
+		images []string
+	}
+	dirs := make(map[string]*dirContent)
+
+	err = filepath.WalkDir(collectionRoot, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		dir := filepath.Dir(p)
+		if videoExts[ext] {
+			if dirs[dir] == nil {
+				dirs[dir] = &dirContent{}
+			}
+			dirs[dir].videos = append(dirs[dir].videos, d.Name())
+		} else if imageExts[ext] {
+			if dirs[dir] == nil {
+				dirs[dir] = &dirContent{}
+			}
+			dirs[dir].images = append(dirs[dir].images, d.Name())
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	items := make([]VideoItem, 0)
+	for dir, content := range dirs {
+		if len(content.videos) == 0 {
+			continue
+		}
+		sort.Strings(content.videos)
+		sort.Strings(content.images)
+
+		for _, vid := range content.videos {
+			fullVidPath := filepath.Join(dir, vid)
+			relVidPath, err := filepath.Rel(collectionRoot, fullVidPath)
+			if err != nil {
+				continue
+			}
+
+			item := VideoItem{
+				Title: deriveTitle(fullVidPath, collectionRoot),
+				Path:  encodeMediaURL(collectionName, relVidPath),
+			}
+
+			if coverName := findCoverForVideo(vid, content.images, len(content.videos)); coverName != "" {
+				fullCoverPath := filepath.Join(dir, coverName)
+				if relCoverPath, err := filepath.Rel(collectionRoot, fullCoverPath); err == nil {
+					item.Cover = encodeMediaURL(collectionName, relCoverPath)
+				}
+			}
+
+			items = append(items, item)
+		}
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		return strings.ToLower(items[i].Title) < strings.ToLower(items[j].Title)
+	})
+
+	return items, nil
+}
+
+func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+		return
+	}
+
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+
+	s.catalogMu.RLock()
+	updatedAt := ""
+	if !s.catalog.UpdatedAt.IsZero() {
+		updatedAt = s.catalog.UpdatedAt.Format(time.RFC3339)
+	}
+	collections := make([]Collection, 0, len(user.Collections))
+	for _, colName := range user.Collections {
+		if _, exists := s.collections[colName]; !exists {
+			continue
+		}
+		cached := s.catalog.Collections[colName]
+		items := make([]VideoItem, len(cached))
+		copy(items, cached)
+		collections = append(collections, Collection{
+			Name:  colName,
+			Items: items,
+		})
+	}
+	s.catalogMu.RUnlock()
+
+	writeJSON(w, http.StatusOK, CatalogResponse{
+		Username:    user.Username,
+		UpdatedAt:   updatedAt,
+		Collections: collections,
+	})
+}
+
+func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+		return
+	}
+
+	if _, _, ok := s.getSessionUser(r); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+
+	cache, err := s.rescanAll()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Falha ao atualizar catálogo"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"updated_at":  cache.UpdatedAt.Format(time.RFC3339),
+		"collections": len(cache.Collections),
+	})
+}
+
+// validateMediaURI valida /media/<coleção>/<caminho> e retorna (coleção, caminho relativo na coleção, ok).
+func validateMediaURI(rawURI string) (string, string, bool) {
+	if rawURI == "" {
+		return "", "", false
+	}
+
+	if idx := strings.IndexByte(rawURI, '?'); idx >= 0 {
+		rawURI = rawURI[:idx]
+	}
+
+	unescaped, err := url.PathUnescape(rawURI)
+	if err != nil {
+		return "", "", false
+	}
+
+	if strings.ContainsRune(unescaped, 0) || strings.ContainsRune(unescaped, '\\') {
+		return "", "", false
+	}
+
+	if !strings.HasPrefix(unescaped, "/media/") {
+		return "", "", false
+	}
+
+	cleaned := path.Clean(unescaped)
+	if !strings.HasPrefix(cleaned, "/media/") {
+		return "", "", false
+	}
+
+	rel := strings.TrimPrefix(cleaned, "/media/")
+	if rel == "" || rel == "." {
+		return "", "", false
+	}
+
+	parts := strings.Split(rel, "/")
+	if len(parts) < 2 {
+		return "", "", false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", "", false
+		}
+	}
+
+	return parts[0], strings.Join(parts[1:], "/"), true
+}
+
+func (s *Server) authorizeMediaRequest(r *http.Request, rawURI string) (string, string, int) {
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
+		return "", "", http.StatusUnauthorized
+	}
+
+	collection, relInside, ok := validateMediaURI(rawURI)
+	if !ok {
+		return "", "", http.StatusForbidden
+	}
+
+	if !userHasCollection(user, collection) {
+		return "", "", http.StatusForbidden
+	}
+
+	colRoot, exists := s.collections[collection]
+	if !exists {
+		return "", "", http.StatusNotFound
+	}
+
+	return colRoot, relInside, http.StatusOK
+}
+
+func (s *Server) handleAuth(w http.ResponseWriter, r *http.Request) {
+	origURI := r.Header.Get("X-Original-URI")
+	_, _, status := s.authorizeMediaRequest(r, origURI)
+	w.WriteHeader(status)
+}
+
+func (s *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "Método não permitido", http.StatusMethodNotAllowed)
+		return
+	}
+
+	colRoot, relInside, status := s.authorizeMediaRequest(r, r.URL.RequestURI())
+	if status != http.StatusOK {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
+
+	targetPath := filepath.Join(colRoot, filepath.FromSlash(relInside))
+	absTarget, err := filepath.Abs(targetPath)
+	if err != nil {
+		http.Error(w, "Acesso negado", http.StatusForbidden)
+		return
+	}
+
+	rootPrefix := colRoot
+	if !strings.HasSuffix(rootPrefix, string(filepath.Separator)) {
+		rootPrefix += string(filepath.Separator)
+	}
+	if !strings.HasPrefix(absTarget, rootPrefix) {
+		http.Error(w, "Acesso negado", http.StatusForbidden)
+		return
+	}
+
+	realRoot, errRoot := filepath.EvalSymlinks(colRoot)
+	realTarget, errTarget := filepath.EvalSymlinks(absTarget)
+	if errRoot == nil && errTarget == nil {
+		realPrefix := realRoot
+		if !strings.HasSuffix(realPrefix, string(filepath.Separator)) {
+			realPrefix += string(filepath.Separator)
+		}
+		if !strings.HasPrefix(realTarget, realPrefix) {
+			http.Error(w, "Acesso negado", http.StatusForbidden)
+			return
+		}
+		absTarget = realTarget
+	}
+
+	info, err := os.Stat(absTarget)
+	if err != nil || info.IsDir() {
+		http.NotFound(w, r)
+		return
+	}
+
+	http.ServeFile(w, r, absTarget)
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/login", s.handleLogin)
+	mux.HandleFunc("/api/logout", s.handleLogout)
+	mux.HandleFunc("/api/catalog", s.handleCatalog)
+	mux.HandleFunc("/api/rescan", s.handleRescan)
+	mux.HandleFunc("/_auth", s.handleAuth)
+	mux.HandleFunc("/media/", s.handleMedia)
+	mux.Handle("/", http.FileServer(http.Dir(s.frontendRoot)))
+	return mux
+}
+
+func main() {
+	configPath := flag.String("config", "config.json", "Caminho para o arquivo config.json")
+	flag.Parse()
+
+	cfg, frontendRoot, cachePath, collections, order, err := loadConfig(*configPath)
+	if err != nil {
+		log.Fatalf("erro ao carregar configuração %q: %v", *configPath, err)
+	}
+
+	srv := newServer(cfg, frontendRoot, cachePath, collections, order)
+	srv.initCatalog()
+
+	addr := ":" + cfg.Port
+	log.Printf("AT Video iniciado em http://localhost%s", addr)
+	log.Printf("Frontend root: %s", frontendRoot)
+	log.Printf("Coleções carregadas (%d): %s", len(order), strings.Join(order, ", "))
+
+	httpServer := &http.Server{
+		Addr:              addr,
+		Handler:           srv.routes(),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("erro no servidor: %v", err)
+	}
+}
