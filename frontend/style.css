@@ -411,10 +411,124 @@ body {
   overflow-wrap: anywhere;
 }
 
+.detail-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.detail-meta-item {
+  color: var(--text-muted);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.detail-rating {
+  color: #f5c518;
+}
+
+.detail-overview {
+  max-width: 680px;
+  color: #e0e0e0;
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
 .detail-actions {
   margin-top: 10px;
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 14px;
+}
+
+/* Busca manual TMDB */
+.tmdb-panel {
+  margin-top: 16px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.tmdb-search-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tmdb-search-form input {
+  background: #2b2b2b;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 12px;
+  font-size: 0.92rem;
+  outline: none;
+}
+
+#tmdb-query-input {
+  flex: 1 1 220px;
+}
+
+#tmdb-year-input {
+  width: 82px;
+}
+
+.tmdb-status {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.tmdb-results {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+
+.tmdb-result-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  padding: 10px 12px;
+}
+
+.tmdb-result-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tmdb-result-title {
+  font-size: 0.98rem;
+  font-weight: 600;
+}
+
+.tmdb-result-sub {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.tmdb-result-overview {
+  font-size: 0.85rem;
+  color: #cfcfcf;
+  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .btn-play {

@@ -32,6 +32,7 @@
       </div>
       <div class="header-right">
         <span id="current-user" class="user-badge"></span>
+        <button id="enrich-btn" class="btn-secondary hidden" type="button" title="Buscar sinopses e capas faltantes no TMDB">Buscar dados</button>
         <button id="rescan-btn" class="btn-secondary" type="button" title="Reescanear coleções no disco">Atualizar</button>
         <button id="logout-btn" class="btn-secondary" type="button">Sair</button>
       </div>
@@ -52,10 +53,26 @@
       <div class="detail-layout">
         <div id="detail-poster" class="detail-poster"></div>
         <div class="detail-info">
-          <span id="detail-collection" class="detail-badge"></span>
+          <div class="detail-meta-row">
+            <span id="detail-collection" class="detail-badge"></span>
+            <span id="detail-year" class="detail-meta-item hidden"></span>
+            <span id="detail-rating" class="detail-meta-item detail-rating hidden"></span>
+          </div>
           <h1 id="detail-title" class="detail-title"></h1>
+          <p id="detail-overview" class="detail-overview hidden"></p>
           <div class="detail-actions">
             <button id="play-btn" class="btn-play" type="button">&#9654; Assistir</button>
+            <button id="search-meta-btn" class="btn-secondary hidden" type="button">Buscar no TMDB</button>
+          </div>
+          <div id="tmdb-search-panel" class="tmdb-panel hidden">
+            <form id="tmdb-search-form" class="tmdb-search-form">
+              <input id="tmdb-query-input" type="text" placeholder="Nome do filme..." required>
+              <input id="tmdb-year-input" type="text" placeholder="Ano" maxlength="4">
+              <button type="submit" class="btn-secondary">Pesquisar</button>
+              <button id="tmdb-close-btn" type="button" class="btn-secondary">Fechar</button>
+            </form>
+            <p id="tmdb-status" class="tmdb-status hidden"></p>
+            <div id="tmdb-results" class="tmdb-results"></div>
           </div>
         </div>
       </div>

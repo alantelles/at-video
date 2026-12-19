@@ -58,6 +58,8 @@ type CollectionConfig struct {
 type Config struct {
 	FrontendRoot string             `json:"frontend_root"`
 	CatalogCache string             `json:"catalog_cache"`
+	MetadataDir  string             `json:"metadata_dir"`
+	TMDBToken    string             `json:"tmdb_token"`
 	Port         string             `json:"port"`
 	SecureCookie bool               `json:"secure_cookie"`
 	Collections  []CollectionConfig `json:"collections"`
@@ -71,9 +73,15 @@ type User struct {
 }
 
 type VideoItem struct {
-	Title string `json:"title"`
-	Path  string `json:"path"`
-	Cover string `json:"cover,omitempty"`
+	Title       string  `json:"title"`
+	Path        string  `json:"path"`
+	Cover       string  `json:"cover,omitempty"`
+	TMDBID      int     `json:"tmdb_id,omitempty"`
+	Year        string  `json:"year,omitempty"`
+	Overview    string  `json:"overview,omitempty"`
+	Rating      float64 `json:"rating,omitempty"`
+	Backdrop    string  `json:"backdrop,omitempty"`
+	MetaChecked bool    `json:"meta_checked,omitempty"`
 }
 
 type Collection struct {
@@ -84,6 +92,7 @@ type Collection struct {
 type CatalogResponse struct {
 	Username    string       `json:"username"`
 	UpdatedAt   string       `json:"updated_at,omitempty"`
+	TMDBEnabled bool         `json:"tmdb_enabled"`
 	Collections []Collection `json:"collections"`
 }
 
@@ -101,6 +110,8 @@ type Server struct {
 	cfg             Config
 	frontendRoot    string
 	cachePath       string
+	metadataDir     string
+	tmdb            *TMDBClient
 	collections     map[string]string // nome -> caminho absoluto
 	collectionOrder []string
 
@@ -111,6 +122,7 @@ type Server struct {
 	catalog   CatalogCacheFile
 
 	rescanMu sync.Mutex
+	metaMu   sync.Mutex
 }
 
 func resolvePath(baseDir, p string) (string, error) {
@@ -120,15 +132,15 @@ func resolvePath(baseDir, p string) (string, error) {
 	return filepath.Abs(p)
 }
 
-func loadConfig(configPath string) (Config, string, string, map[string]string, []string, error) {
+func loadConfig(configPath string) (Config, string, string, string, map[string]string, []string, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		return Config{}, "", "", nil, nil, err
+		return Config{}, "", "", "", nil, nil, err
 	}
 
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, "", "", nil, nil, err
+		return Config{}, "", "", "", nil, nil, err
 	}
 
 	if cfg.Port == "" {
@@ -137,17 +149,37 @@ func loadConfig(configPath string) (Config, string, string, map[string]string, [
 	if cfg.CatalogCache == "" {
 		cfg.CatalogCache = "catalog-cache.json"
 	}
+	if cfg.MetadataDir == "" {
+		cfg.MetadataDir = "metadata"
+	}
 
 	baseDir := filepath.Dir(configPath)
 
+	if strings.TrimSpace(cfg.TMDBToken) == "" {
+		for _, secretFile := range []string{"tmdb-access-token", "tmdb-apikey"} {
+			raw, readErr := os.ReadFile(filepath.Join(baseDir, secretFile))
+			if readErr == nil {
+				if val := strings.TrimSpace(string(raw)); val != "" {
+					cfg.TMDBToken = val
+					break
+				}
+			}
+		}
+	}
+
 	frontendRoot, err := resolvePath(baseDir, cfg.FrontendRoot)
 	if err != nil {
-		return Config{}, "", "", nil, nil, err
+		return Config{}, "", "", "", nil, nil, err
 	}
 
 	cachePath, err := resolvePath(baseDir, cfg.CatalogCache)
 	if err != nil {
-		return Config{}, "", "", nil, nil, err
+		return Config{}, "", "", "", nil, nil, err
+	}
+
+	metadataDir, err := resolvePath(baseDir, cfg.MetadataDir)
+	if err != nil {
+		return Config{}, "", "", "", nil, nil, err
 	}
 
 	collections := make(map[string]string, len(cfg.Collections))
@@ -158,11 +190,11 @@ func loadConfig(configPath string) (Config, string, string, map[string]string, [
 			continue
 		}
 		if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-			return Config{}, "", "", nil, nil, errors.New("nome de coleção inválido: " + name)
+			return Config{}, "", "", "", nil, nil, errors.New("nome de coleção inválido: " + name)
 		}
 		absPath, err := resolvePath(baseDir, c.Path)
 		if err != nil {
-			return Config{}, "", "", nil, nil, err
+			return Config{}, "", "", "", nil, nil, err
 		}
 		if _, exists := collections[name]; !exists {
 			order = append(order, name)
@@ -170,14 +202,24 @@ func loadConfig(configPath string) (Config, string, string, map[string]string, [
 		collections[name] = absPath
 	}
 
-	return cfg, frontendRoot, cachePath, collections, order, nil
+	return cfg, frontendRoot, cachePath, metadataDir, collections, order, nil
 }
 
 func newServer(cfg Config, frontendRoot, cachePath string, collections map[string]string, order []string) *Server {
+	metadataDir := filepath.Join(filepath.Dir(cachePath), "metadata")
+	if cfg.MetadataDir != "" {
+		if filepath.IsAbs(cfg.MetadataDir) {
+			metadataDir = cfg.MetadataDir
+		} else {
+			metadataDir = filepath.Join(filepath.Dir(cachePath), cfg.MetadataDir)
+		}
+	}
 	return &Server{
 		cfg:             cfg,
 		frontendRoot:    frontendRoot,
 		cachePath:       cachePath,
+		metadataDir:     metadataDir,
+		tmdb:            newTMDBClient(cfg.TMDBToken),
 		collections:     collections,
 		collectionOrder: order,
 		sessions:        make(map[string]User),
@@ -228,6 +270,18 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	s.rescanMu.Lock()
 	defer s.rescanMu.Unlock()
 
+	// Preserva metadados já obtidos (TMDB) por caminho do arquivo
+	prevByPath := make(map[string]VideoItem)
+	s.catalogMu.RLock()
+	for _, items := range s.catalog.Collections {
+		for _, it := range items {
+			if it.TMDBID != 0 || it.MetaChecked {
+				prevByPath[it.Path] = it
+			}
+		}
+	}
+	s.catalogMu.RUnlock()
+
 	newCols := make(map[string][]VideoItem, len(s.collectionOrder))
 	for _, name := range s.collectionOrder {
 		root := s.collections[name]
@@ -236,6 +290,22 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 			log.Printf("erro ao escanear coleção %q (%s): %v", name, root, err)
 			newCols[name] = []VideoItem{}
 			continue
+		}
+		for i := range items {
+			if prev, ok := prevByPath[items[i].Path]; ok {
+				items[i].TMDBID = prev.TMDBID
+				items[i].Year = prev.Year
+				items[i].Overview = prev.Overview
+				items[i].Rating = prev.Rating
+				items[i].Backdrop = prev.Backdrop
+				items[i].MetaChecked = prev.MetaChecked
+				if prev.TMDBID != 0 && prev.Title != "" {
+					items[i].Title = prev.Title
+				}
+				if strings.HasPrefix(prev.Cover, "/metadata/") {
+					items[i].Cover = prev.Cover
+				}
+			}
 		}
 		newCols[name] = items
 	}
@@ -573,6 +643,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, CatalogResponse{
 		Username:    user.Username,
 		UpdatedAt:   updatedAt,
+		TMDBEnabled: s.tmdb != nil,
 		Collections: collections,
 	})
 }
@@ -733,6 +804,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/logout", s.handleLogout)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/rescan", s.handleRescan)
+	mux.HandleFunc("/api/metadata/enrich", s.handleMetadataEnrich)
+	mux.HandleFunc("/api/metadata/search", s.handleMetadataSearch)
+	mux.HandleFunc("/api/metadata/select", s.handleMetadataSelect)
+	mux.HandleFunc("/metadata/", s.handleMetadataFile)
 	mux.HandleFunc("/_auth", s.handleAuth)
 	mux.HandleFunc("/media/", s.handleMedia)
 	mux.Handle("/", http.FileServer(http.Dir(s.frontendRoot)))
@@ -743,17 +818,19 @@ func main() {
 	configPath := flag.String("config", "config.json", "Caminho para o arquivo config.json")
 	flag.Parse()
 
-	cfg, frontendRoot, cachePath, collections, order, err := loadConfig(*configPath)
+	cfg, frontendRoot, cachePath, metadataDir, collections, order, err := loadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("erro ao carregar configuração %q: %v", *configPath, err)
 	}
 
 	srv := newServer(cfg, frontendRoot, cachePath, collections, order)
+	srv.metadataDir = metadataDir
 	srv.initCatalog()
 
 	addr := ":" + cfg.Port
 	log.Printf("AT Video iniciado em http://localhost%s", addr)
 	log.Printf("Frontend root: %s", frontendRoot)
+	log.Printf("Metadata dir: %s (TMDB ativo: %v)", metadataDir, srv.tmdb != nil)
 	log.Printf("Coleções carregadas (%d): %s", len(order), strings.Join(order, ", "))
 
 	httpServer := &http.Server{

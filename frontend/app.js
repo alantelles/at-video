@@ -3,6 +3,7 @@ const appView = document.getElementById("app-view");
 const loginForm = document.getElementById("login-form");
 const loginError = document.getElementById("login-error");
 const currentUserEl = document.getElementById("current-user");
+const enrichBtn = document.getElementById("enrich-btn");
 const rescanBtn = document.getElementById("rescan-btn");
 const logoutBtn = document.getElementById("logout-btn");
 const collectionTabsEl = document.getElementById("collection-tabs");
@@ -11,14 +12,27 @@ const catalogEl = document.getElementById("catalog");
 let currentCollections = [];
 let activeCollectionName = "";
 let selectedItem = null;
+let selectedCollectionName = "";
+let tmdbEnabled = false;
 
 const detailView = document.getElementById("detail-view");
 const detailBackdrop = document.getElementById("detail-backdrop");
 const detailPoster = document.getElementById("detail-poster");
 const detailCollection = document.getElementById("detail-collection");
+const detailYear = document.getElementById("detail-year");
+const detailRating = document.getElementById("detail-rating");
 const detailTitle = document.getElementById("detail-title");
+const detailOverview = document.getElementById("detail-overview");
 const backBtn = document.getElementById("back-btn");
 const playBtn = document.getElementById("play-btn");
+const searchMetaBtn = document.getElementById("search-meta-btn");
+const tmdbPanel = document.getElementById("tmdb-search-panel");
+const tmdbSearchForm = document.getElementById("tmdb-search-form");
+const tmdbQueryInput = document.getElementById("tmdb-query-input");
+const tmdbYearInput = document.getElementById("tmdb-year-input");
+const tmdbCloseBtn = document.getElementById("tmdb-close-btn");
+const tmdbStatus = document.getElementById("tmdb-status");
+const tmdbResults = document.getElementById("tmdb-results");
 
 const playerModal = document.getElementById("player-modal");
 const playerTitle = document.getElementById("player-title");
@@ -45,23 +59,51 @@ function showApp(username) {
   appView.classList.remove("hidden");
 }
 
-function openDetail(item, collectionName) {
+function renderDetailContent(item, collectionName) {
   selectedItem = item;
-  detailCollection.textContent = collectionName || "";
+  selectedCollectionName = collectionName || "";
+  detailCollection.textContent = selectedCollectionName;
   detailTitle.textContent = item.title;
   detailPoster.innerHTML = "";
 
-  if (item.cover) {
-    detailBackdrop.classList.remove("no-cover");
-    detailBackdrop.style.backgroundImage = `url("${item.cover}")`;
+  if (item.year) {
+    detailYear.textContent = item.year;
+    detailYear.classList.remove("hidden");
+  } else {
+    detailYear.classList.add("hidden");
+  }
 
+  if (item.rating && item.rating > 0) {
+    detailRating.textContent = `★ ${item.rating.toFixed(1)}`;
+    detailRating.classList.remove("hidden");
+  } else {
+    detailRating.classList.add("hidden");
+  }
+
+  if (item.overview) {
+    detailOverview.textContent = item.overview;
+    detailOverview.classList.remove("hidden");
+  } else {
+    detailOverview.classList.add("hidden");
+  }
+
+  searchMetaBtn.classList.toggle("hidden", !tmdbEnabled);
+
+  const bgImage = item.backdrop || item.cover || "";
+  if (bgImage) {
+    detailBackdrop.classList.remove("no-cover");
+    detailBackdrop.style.backgroundImage = `url("${bgImage}")`;
+  } else {
+    detailBackdrop.style.backgroundImage = "";
+    detailBackdrop.classList.add("no-cover");
+  }
+
+  if (item.cover) {
     const img = document.createElement("img");
     img.src = item.cover;
     img.alt = item.title;
     img.addEventListener("error", () => {
       img.remove();
-      detailBackdrop.style.backgroundImage = "";
-      detailBackdrop.classList.add("no-cover");
       const fallback = document.createElement("span");
       fallback.className = "detail-poster-fallback";
       fallback.textContent = item.title;
@@ -69,14 +111,18 @@ function openDetail(item, collectionName) {
     });
     detailPoster.appendChild(img);
   } else {
-    detailBackdrop.style.backgroundImage = "";
-    detailBackdrop.classList.add("no-cover");
     const fallback = document.createElement("span");
     fallback.className = "detail-poster-fallback";
     fallback.textContent = item.title;
     detailPoster.appendChild(fallback);
   }
+}
 
+function openDetail(item, collectionName) {
+  tmdbPanel.classList.add("hidden");
+  tmdbResults.innerHTML = "";
+  tmdbStatus.classList.add("hidden");
+  renderDetailContent(item, collectionName);
   appView.classList.add("hidden");
   detailView.classList.remove("hidden");
   window.scrollTo({ top: 0 });
@@ -126,6 +172,155 @@ function closePlayer() {
 videoPlayer.addEventListener("error", () => {
   if (videoPlayer.getAttribute("src")) {
     playerError.classList.remove("hidden");
+  }
+});
+
+async function runTMDBSearch(query, year, clean) {
+  tmdbStatus.textContent = "Pesquisando no TMDB...";
+  tmdbStatus.classList.remove("hidden");
+  tmdbResults.innerHTML = "";
+
+  const params = new URLSearchParams({ q: query });
+  if (year) {
+    params.set("year", year);
+  }
+  if (clean) {
+    params.set("clean", "true");
+  }
+
+  try {
+    const response = await fetch(`/api/metadata/search?${params.toString()}`, {
+      credentials: "same-origin",
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      tmdbStatus.textContent = data.error || "Erro ao buscar no TMDB.";
+      return;
+    }
+
+    if (clean) {
+      tmdbQueryInput.value = data.query || query;
+      tmdbYearInput.value = data.year || "";
+    }
+
+    const list = Array.isArray(data.results) ? data.results : [];
+    if (list.length === 0) {
+      tmdbStatus.textContent = "Nenhum resultado encontrado.";
+      return;
+    }
+
+    tmdbStatus.classList.add("hidden");
+    for (const res of list) {
+      const row = document.createElement("div");
+      row.className = "tmdb-result-item";
+
+      const info = document.createElement("div");
+      info.className = "tmdb-result-info";
+
+      const title = document.createElement("div");
+      title.className = "tmdb-result-title";
+      title.textContent = res.year ? `${res.title} (${res.year})` : res.title;
+      info.appendChild(title);
+
+      const subParts = [];
+      if (res.original_title && res.original_title !== res.title) {
+        subParts.push(res.original_title);
+      }
+      if (res.rating && res.rating > 0) {
+        subParts.push(`★ ${res.rating.toFixed(1)}`);
+      }
+      if (subParts.length > 0) {
+        const sub = document.createElement("div");
+        sub.className = "tmdb-result-sub";
+        sub.textContent = subParts.join(" • ");
+        info.appendChild(sub);
+      }
+
+      if (res.overview) {
+        const ov = document.createElement("div");
+        ov.className = "tmdb-result-overview";
+        ov.textContent = res.overview;
+        info.appendChild(ov);
+      }
+
+      const selectBtn = document.createElement("button");
+      selectBtn.type = "button";
+      selectBtn.className = "btn-secondary";
+      selectBtn.textContent = "Usar";
+      selectBtn.addEventListener("click", async () => {
+        if (!selectedItem) return;
+        selectBtn.disabled = true;
+        selectBtn.textContent = "Salvando...";
+        try {
+          const selResp = await fetch("/api/metadata/select", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+              collection: selectedCollectionName,
+              path: selectedItem.path,
+              tmdb_id: res.id,
+              title: res.title,
+              year: res.year || "",
+              overview: res.overview || "",
+              rating: res.rating || 0,
+              poster_path: res.poster_path || "",
+              backdrop_path: res.backdrop_path || "",
+            }),
+          });
+          if (selResp.ok) {
+            const updated = await selResp.json();
+            const col = currentCollections.find((c) => c.name === selectedCollectionName);
+            if (col && Array.isArray(col.items)) {
+              const idx = col.items.findIndex((it) => it.path === updated.path);
+              if (idx >= 0) {
+                col.items[idx] = updated;
+              }
+            }
+            renderDetailContent(updated, selectedCollectionName);
+            renderActiveCollection();
+            tmdbPanel.classList.add("hidden");
+          } else {
+            const errData = await selResp.json().catch(() => ({}));
+            tmdbStatus.textContent = errData.error || "Erro ao salvar metadados.";
+            tmdbStatus.classList.remove("hidden");
+          }
+        } finally {
+          selectBtn.disabled = false;
+          selectBtn.textContent = "Usar";
+        }
+      });
+
+      row.appendChild(info);
+      row.appendChild(selectBtn);
+      tmdbResults.appendChild(row);
+    }
+  } catch {
+    tmdbStatus.textContent = "Erro de conexão ao consultar o TMDB.";
+  }
+}
+
+searchMetaBtn.addEventListener("click", () => {
+  if (!selectedItem) return;
+  const opening = tmdbPanel.classList.contains("hidden");
+  tmdbPanel.classList.toggle("hidden");
+  if (opening) {
+    tmdbQueryInput.value = selectedItem.title;
+    tmdbYearInput.value = selectedItem.year || "";
+    runTMDBSearch(selectedItem.title, "", true);
+  }
+});
+
+tmdbCloseBtn.addEventListener("click", () => {
+  tmdbPanel.classList.add("hidden");
+});
+
+tmdbSearchForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const q = tmdbQueryInput.value.trim();
+  const y = tmdbYearInput.value.trim();
+  if (q) {
+    runTMDBSearch(q, y, false);
   }
 });
 
@@ -240,6 +435,8 @@ function renderTabs() {
 }
 
 function renderCatalog(data) {
+  tmdbEnabled = Boolean(data.tmdb_enabled);
+  enrichBtn.classList.toggle("hidden", !tmdbEnabled);
   currentCollections = Array.isArray(data.collections) ? data.collections : [];
   collectionTabsEl.innerHTML = "";
   catalogEl.innerHTML = "";
@@ -308,6 +505,37 @@ loginForm.addEventListener("submit", async (event) => {
   } catch {
     loginError.textContent = "Não foi possível conectar ao servidor.";
     loginError.classList.remove("hidden");
+  }
+});
+
+enrichBtn.addEventListener("click", async () => {
+  enrichBtn.disabled = true;
+  const originalText = enrichBtn.textContent;
+  enrichBtn.textContent = "Buscando...";
+  try {
+    const response = await fetch("/api/metadata/enrich", {
+      method: "POST",
+      credentials: "same-origin",
+    });
+    if (response.status === 401) {
+      showLogin();
+      return;
+    }
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      enrichBtn.textContent = `Ok (${data.matched || 0}/${data.checked || 0})`;
+      await loadCatalog();
+      setTimeout(() => {
+        enrichBtn.textContent = originalText;
+      }, 2500);
+      return;
+    }
+    alert(data.error || "Erro ao buscar metadados no TMDB.");
+  } finally {
+    if (enrichBtn.textContent === "Buscando...") {
+      enrichBtn.textContent = originalText;
+    }
+    enrichBtn.disabled = false;
   }
 });
 

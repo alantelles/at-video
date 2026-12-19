@@ -35,3 +35,6 @@ go.work.sum
 
 *.json
 streaming-server
+tmdb-apikey
+tmdb-access-token
+metadata/
