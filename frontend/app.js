@@ -10,15 +10,24 @@ const catalogEl = document.getElementById("catalog");
 
 let currentCollections = [];
 let activeCollectionName = "";
+let selectedItem = null;
+
+const detailView = document.getElementById("detail-view");
+const detailBackdrop = document.getElementById("detail-backdrop");
+const detailPoster = document.getElementById("detail-poster");
+const detailCollection = document.getElementById("detail-collection");
+const detailTitle = document.getElementById("detail-title");
+const backBtn = document.getElementById("back-btn");
+const playBtn = document.getElementById("play-btn");
 
 const playerModal = document.getElementById("player-modal");
 const playerTitle = document.getElementById("player-title");
 const videoPlayer = document.getElementById("video-player");
 const playerError = document.getElementById("player-error");
 const closePlayerBtn = document.getElementById("close-player");
-const modalBackdrop = playerModal.querySelector(".modal-backdrop");
 
 function showLogin() {
+  detailView.classList.add("hidden");
   appView.classList.add("hidden");
   loginView.classList.remove("hidden");
   loginError.classList.add("hidden");
@@ -26,12 +35,68 @@ function showLogin() {
   catalogEl.innerHTML = "";
   currentCollections = [];
   activeCollectionName = "";
+  selectedItem = null;
 }
 
 function showApp(username) {
   currentUserEl.textContent = username || "";
   loginView.classList.add("hidden");
+  detailView.classList.add("hidden");
   appView.classList.remove("hidden");
+}
+
+function openDetail(item, collectionName) {
+  selectedItem = item;
+  detailCollection.textContent = collectionName || "";
+  detailTitle.textContent = item.title;
+  detailPoster.innerHTML = "";
+
+  if (item.cover) {
+    detailBackdrop.classList.remove("no-cover");
+    detailBackdrop.style.backgroundImage = `url("${item.cover}")`;
+
+    const img = document.createElement("img");
+    img.src = item.cover;
+    img.alt = item.title;
+    img.addEventListener("error", () => {
+      img.remove();
+      detailBackdrop.style.backgroundImage = "";
+      detailBackdrop.classList.add("no-cover");
+      const fallback = document.createElement("span");
+      fallback.className = "detail-poster-fallback";
+      fallback.textContent = item.title;
+      detailPoster.appendChild(fallback);
+    });
+    detailPoster.appendChild(img);
+  } else {
+    detailBackdrop.style.backgroundImage = "";
+    detailBackdrop.classList.add("no-cover");
+    const fallback = document.createElement("span");
+    fallback.className = "detail-poster-fallback";
+    fallback.textContent = item.title;
+    detailPoster.appendChild(fallback);
+  }
+
+  appView.classList.add("hidden");
+  detailView.classList.remove("hidden");
+  window.scrollTo({ top: 0 });
+}
+
+function closeDetail() {
+  selectedItem = null;
+  detailView.classList.add("hidden");
+  appView.classList.remove("hidden");
+}
+
+function requestVideoFullscreen() {
+  const el = videoPlayer;
+  if (el.requestFullscreen) {
+    el.requestFullscreen().catch(() => {});
+  } else if (el.webkitRequestFullscreen) {
+    el.webkitRequestFullscreen();
+  } else if (el.webkitEnterFullscreen) {
+    el.webkitEnterFullscreen();
+  }
 }
 
 function openPlayer(item) {
@@ -42,9 +107,15 @@ function openPlayer(item) {
   videoPlayer.play().catch(() => {
     // Autoplay pode ser bloqueado pelo navegador até interação adicional.
   });
+  requestVideoFullscreen();
 }
 
 function closePlayer() {
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+    document.webkitExitFullscreen();
+  }
   playerModal.classList.add("hidden");
   videoPlayer.pause();
   videoPlayer.removeAttribute("src");
@@ -58,19 +129,28 @@ videoPlayer.addEventListener("error", () => {
   }
 });
 
+backBtn.addEventListener("click", closeDetail);
+playBtn.addEventListener("click", () => {
+  if (selectedItem) {
+    openPlayer(selectedItem);
+  }
+});
 closePlayerBtn.addEventListener("click", closePlayer);
-modalBackdrop.addEventListener("click", closePlayer);
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !playerModal.classList.contains("hidden")) {
-    closePlayer();
+  if (event.key === "Escape") {
+    if (!playerModal.classList.contains("hidden")) {
+      closePlayer();
+    } else if (!detailView.classList.contains("hidden")) {
+      closeDetail();
+    }
   }
 });
 
-function createCard(item) {
+function createCard(item, collectionName) {
   const card = document.createElement("button");
   card.type = "button";
   card.className = "card";
-  card.addEventListener("click", () => openPlayer(item));
+  card.addEventListener("click", () => openDetail(item, collectionName));
 
   const poster = document.createElement("div");
   poster.className = "card-poster";
@@ -123,7 +203,7 @@ function renderActiveCollection() {
   const grid = document.createElement("div");
   grid.className = "movies-grid";
   for (const item of items) {
-    grid.appendChild(createCard(item));
+    grid.appendChild(createCard(item, active.name));
   }
   catalogEl.appendChild(grid);
 }

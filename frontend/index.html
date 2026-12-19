@@ -43,20 +43,36 @@
     </main>
   </div>
 
-  <!-- Modal do Player -->
-  <div id="player-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="player-title">
-    <div class="modal-backdrop"></div>
-    <div class="modal-content">
-      <div class="modal-header">
-        <h2 id="player-title" class="player-title"></h2>
-        <button id="close-player" class="btn-close" type="button" aria-label="Fechar player">&times;</button>
+  <!-- Tela de Detalhes do Filme (estilo Netflix) -->
+  <section id="detail-view" class="detail-view hidden" aria-label="Detalhes do vídeo">
+    <div id="detail-backdrop" class="detail-backdrop"></div>
+    <div class="detail-gradient"></div>
+    <div class="detail-inner">
+      <button id="back-btn" class="btn-back" type="button">&larr; Voltar</button>
+      <div class="detail-layout">
+        <div id="detail-poster" class="detail-poster"></div>
+        <div class="detail-info">
+          <span id="detail-collection" class="detail-badge"></span>
+          <h1 id="detail-title" class="detail-title"></h1>
+          <div class="detail-actions">
+            <button id="play-btn" class="btn-play" type="button">&#9654; Assistir</button>
+          </div>
+        </div>
       </div>
-      <div class="player-wrapper">
-        <video id="video-player" controls autoplay preload="metadata"></video>
-        <p id="player-error" class="error-msg hidden">
-          Não foi possível reproduzir este vídeo no navegador. Verifique se o codec é compatível (recomendado: MP4 H.264/AAC ou WebM).
-        </p>
-      </div>
+    </div>
+  </section>
+
+  <!-- Player em Tela Cheia -->
+  <div id="player-modal" class="player-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="player-title">
+    <div class="player-topbar">
+      <h2 id="player-title" class="player-title"></h2>
+      <button id="close-player" class="btn-close" type="button" aria-label="Fechar player">&times;</button>
+    </div>
+    <div class="player-wrapper">
+      <video id="video-player" controls preload="metadata" playsinline></video>
+      <p id="player-error" class="error-msg hidden">
+        Não foi possível reproduzir este vídeo no navegador. Verifique se o codec é compatível (recomendado: MP4 H.264/AAC ou WebM).
+      </p>
     </div>
   </div>
 
