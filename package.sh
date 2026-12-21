@@ -28,6 +28,9 @@ cp "${ROOT_DIR}/frontend/index.html" \
    "${ROOT_DIR}/frontend/app.js" \
    "${STAGE_DIR}/${PKG_NAME}/frontend/"
 
+ASSET_VER="$(date +%Y%m%d%H%M%S)"
+sed -i -E "s|href=\"style\.css(\?v=[^\"]*)?\"|href=\"style.css?v=${ASSET_VER}\"|g; s|src=\"app\.js(\?v=[^\"]*)?\"|src=\"app.js?v=${ASSET_VER}\"|g" "${STAGE_DIR}/${PKG_NAME}/frontend/index.html"
+
 cp "${ROOT_DIR}/nginx/streaming.conf" "${STAGE_DIR}/${PKG_NAME}/nginx/"
 cp "${ROOT_DIR}/install.sh" "${STAGE_DIR}/${PKG_NAME}/install.sh"
 cp "${ROOT_DIR}/update.sh" "${STAGE_DIR}/${PKG_NAME}/update.sh"

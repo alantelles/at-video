@@ -67,7 +67,9 @@ echo "Backup do config.json salvo em ${BACKUP_CONFIG}"
 
 echo
 echo "--- Verificando perfil admin e discrepâncias no config.json ---"
-python3 - "$CONFIG_PATH" <<'PY'
+PY_SCRIPT="$(mktemp)"
+trap 'rm -f "$PY_SCRIPT"' EXIT
+cat > "$PY_SCRIPT" <<'PY'
 import getpass
 import json
 import os
@@ -204,6 +206,8 @@ if changed:
 else:
     print("Nenhuma discrepância encontrada no config.json.")
 PY
+python3 "$PY_SCRIPT" "$CONFIG_PATH"
+rm -f "$PY_SCRIPT"
 
 echo
 echo "--- Atualizando arquivos da aplicação ---"

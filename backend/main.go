@@ -864,8 +864,12 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/metadata/select", s.handleMetadataSelect)
 	mux.HandleFunc("/metadata/", s.handleMetadataFile)
 	mux.HandleFunc("/_auth", s.handleAuth)
-	mux.HandleFunc("/media/", s.handleMedia)
-	mux.Handle("/", http.FileServer(http.Dir(s.frontendRoot)))
+	mux.Handle("/media/", http.HandlerFunc(s.handleMedia))
+	fileServer := http.FileServer(http.Dir(s.frontendRoot))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		fileServer.ServeHTTP(w, r)
+	}))
 	return mux
 }
 
