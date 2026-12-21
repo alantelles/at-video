@@ -5,15 +5,50 @@ const loginError = document.getElementById("login-error");
 const currentUserEl = document.getElementById("current-user");
 const enrichBtn = document.getElementById("enrich-btn");
 const rescanBtn = document.getElementById("rescan-btn");
+const adminBtn = document.getElementById("admin-btn");
 const logoutBtn = document.getElementById("logout-btn");
 const collectionTabsEl = document.getElementById("collection-tabs");
 const catalogEl = document.getElementById("catalog");
 
+const adminView = document.getElementById("admin-view");
+const adminBackBtn = document.getElementById("admin-back-btn");
+const adminFeedback = document.getElementById("admin-feedback");
+const profileForm = document.getElementById("profile-form");
+const profileUsernameInput = document.getElementById("profile-username");
+const profilePasswordInput = document.getElementById("profile-password");
+const adminNewUserBtn = document.getElementById("admin-new-user-btn");
+const adminUsersList = document.getElementById("admin-users-list");
+const userForm = document.getElementById("user-form");
+const userFormTitle = document.getElementById("user-form-title");
+const userFormUsername = document.getElementById("user-form-username");
+const userFormPassword = document.getElementById("user-form-password");
+const userFormRole = document.getElementById("user-form-role");
+const userFormCollections = document.getElementById("user-form-collections");
+const userFormCancelBtn = document.getElementById("user-form-cancel-btn");
+const adminNewCollectionBtn = document.getElementById("admin-new-collection-btn");
+const adminCollectionsList = document.getElementById("admin-collections-list");
+const collectionForm = document.getElementById("collection-form");
+const collectionFormTitle = document.getElementById("collection-form-title");
+const collectionFormName = document.getElementById("collection-form-name");
+const collectionFormPath = document.getElementById("collection-form-path");
+const collectionFormCancelBtn = document.getElementById("collection-form-cancel-btn");
+
+let currentUsername = "";
+let currentRole = "viewer";
 let currentCollections = [];
 let activeCollectionName = "";
 let selectedItem = null;
 let selectedCollectionName = "";
 let tmdbEnabled = false;
+let adminCollections = [];
+let adminCollectionDetails = [];
+let adminUsers = [];
+let editingUsername = null;
+let editingCollectionName = null;
+
+function isAdminUser() {
+  return currentRole === "admin";
+}
 
 const detailView = document.getElementById("detail-view");
 const detailBackdrop = document.getElementById("detail-backdrop");
@@ -41,21 +76,34 @@ const playerError = document.getElementById("player-error");
 const closePlayerBtn = document.getElementById("close-player");
 
 function showLogin() {
+  adminView.classList.add("hidden");
   detailView.classList.add("hidden");
   appView.classList.add("hidden");
   loginView.classList.remove("hidden");
   loginError.classList.add("hidden");
   collectionTabsEl.innerHTML = "";
   catalogEl.innerHTML = "";
+  currentUsername = "";
+  currentRole = "viewer";
   currentCollections = [];
   activeCollectionName = "";
   selectedItem = null;
+  enrichBtn.classList.add("hidden");
+  rescanBtn.classList.add("hidden");
+  adminBtn.classList.add("hidden");
 }
 
-function showApp(username) {
-  currentUserEl.textContent = username || "";
+function showApp(username, role) {
+  currentUsername = username || "";
+  currentRole = role === "admin" ? "admin" : "viewer";
+  currentUserEl.textContent = currentUsername;
+  const admin = isAdminUser();
+  rescanBtn.classList.toggle("hidden", !admin);
+  adminBtn.classList.toggle("hidden", !admin);
+  enrichBtn.classList.toggle("hidden", !(admin && tmdbEnabled));
   loginView.classList.add("hidden");
   detailView.classList.add("hidden");
+  adminView.classList.add("hidden");
   appView.classList.remove("hidden");
 }
 
@@ -87,7 +135,7 @@ function renderDetailContent(item, collectionName) {
     detailOverview.classList.add("hidden");
   }
 
-  searchMetaBtn.classList.toggle("hidden", !tmdbEnabled);
+  searchMetaBtn.classList.toggle("hidden", !(tmdbEnabled && isAdminUser()));
 
   const bgImage = item.backdrop || item.cover || "";
   if (bgImage) {
@@ -337,6 +385,8 @@ document.addEventListener("keydown", (event) => {
       closePlayer();
     } else if (!detailView.classList.contains("hidden")) {
       closeDetail();
+    } else if (!adminView.classList.contains("hidden")) {
+      closeAdmin();
     }
   }
 });
@@ -436,7 +486,7 @@ function renderTabs() {
 
 function renderCatalog(data) {
   tmdbEnabled = Boolean(data.tmdb_enabled);
-  enrichBtn.classList.toggle("hidden", !tmdbEnabled);
+  enrichBtn.classList.toggle("hidden", !(tmdbEnabled && isAdminUser()));
   currentCollections = Array.isArray(data.collections) ? data.collections : [];
   collectionTabsEl.innerHTML = "";
   catalogEl.innerHTML = "";
@@ -469,7 +519,7 @@ async function loadCatalog() {
       throw new Error("Falha ao carregar catálogo");
     }
     const data = await response.json();
-    showApp(data.username);
+    showApp(data.username, data.role);
     renderCatalog(data);
   } catch (err) {
     showLogin();
@@ -559,6 +609,392 @@ rescanBtn.addEventListener("click", async () => {
     rescanBtn.textContent = originalText;
     rescanBtn.disabled = false;
   }
+});
+
+function setAdminFeedback(message, isError = false) {
+  if (!message) {
+    adminFeedback.textContent = "";
+    adminFeedback.classList.add("hidden");
+    return;
+  }
+  adminFeedback.textContent = message;
+  adminFeedback.classList.toggle("is-error", isError);
+  adminFeedback.classList.remove("hidden");
+}
+
+function renderCollectionCheckboxes(selectedCols) {
+  userFormCollections.innerHTML = "";
+  const selectedSet = new Set(Array.isArray(selectedCols) ? selectedCols : []);
+  if (adminCollections.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "admin-hint";
+    empty.textContent = "Nenhuma coleção cadastrada no config.json.";
+    userFormCollections.appendChild(empty);
+    return;
+  }
+  for (const colName of adminCollections) {
+    const label = document.createElement("label");
+    label.className = "admin-checkbox";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = colName;
+    input.checked = selectedSet.has(colName);
+    const span = document.createElement("span");
+    span.textContent = colName;
+    label.appendChild(input);
+    label.appendChild(span);
+    userFormCollections.appendChild(label);
+  }
+}
+
+function openUserForm(user) {
+  if (user) {
+    editingUsername = user.username;
+    userFormTitle.textContent = `Editar usuário: ${user.username}`;
+    userFormUsername.value = user.username;
+    userFormPassword.value = "";
+    userFormPassword.required = false;
+    userFormPassword.placeholder = "Deixe em branco para manter";
+    userFormRole.value = user.role === "admin" ? "admin" : "viewer";
+    renderCollectionCheckboxes(user.collections);
+  } else {
+    editingUsername = null;
+    userFormTitle.textContent = "Novo usuário";
+    userFormUsername.value = "";
+    userFormPassword.value = "";
+    userFormPassword.required = true;
+    userFormPassword.placeholder = "Senha";
+    userFormRole.value = "viewer";
+    renderCollectionCheckboxes([]);
+  }
+  userForm.classList.remove("hidden");
+}
+
+function closeUserForm() {
+  editingUsername = null;
+  userForm.reset();
+  userForm.classList.add("hidden");
+}
+
+function renderAdminUsers() {
+  adminUsersList.innerHTML = "";
+  for (const u of adminUsers) {
+    const row = document.createElement("div");
+    row.className = "admin-user-row";
+
+    const info = document.createElement("div");
+    info.className = "admin-user-info";
+
+    const top = document.createElement("div");
+    top.className = "admin-user-top";
+
+    const name = document.createElement("strong");
+    name.textContent = u.username + (u.username === currentUsername ? " (você)" : "");
+    top.appendChild(name);
+
+    const roleBadge = document.createElement("span");
+    roleBadge.className = `role-badge role-${u.role === "admin" ? "admin" : "viewer"}`;
+    roleBadge.textContent = u.role === "admin" ? "admin" : "viewer";
+    top.appendChild(roleBadge);
+    info.appendChild(top);
+
+    const cols = document.createElement("div");
+    cols.className = "admin-user-cols";
+    const list = Array.isArray(u.collections) && u.collections.length > 0
+      ? u.collections.join(", ")
+      : "nenhuma coleção";
+    cols.textContent = `Coleções: ${list}`;
+    info.appendChild(cols);
+
+    const actions = document.createElement("div");
+    actions.className = "admin-user-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn-secondary";
+    editBtn.textContent = "Editar";
+    editBtn.addEventListener("click", () => openUserForm(u));
+    actions.appendChild(editBtn);
+
+    if (u.username !== currentUsername) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn-secondary btn-danger";
+      delBtn.textContent = "Remover";
+      delBtn.addEventListener("click", async () => {
+        if (!confirm(`Remover o usuário "${u.username}"?`)) return;
+        const resp = await fetch(`/api/admin/users/${encodeURIComponent(u.username)}`, {
+          method: "DELETE",
+          credentials: "same-origin",
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setAdminFeedback(data.error || "Erro ao remover usuário.", true);
+          return;
+        }
+        setAdminFeedback(`Usuário "${u.username}" removido.`);
+        await loadAdminUsers();
+      });
+      actions.appendChild(delBtn);
+    }
+
+    row.appendChild(info);
+    row.appendChild(actions);
+    adminUsersList.appendChild(row);
+  }
+}
+
+async function loadAdminUsers() {
+  const response = await fetch("/api/admin/users", { credentials: "same-origin" });
+  if (response.status === 401) {
+    showLogin();
+    return false;
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    setAdminFeedback(data.error || "Erro ao carregar usuários.", true);
+    return false;
+  }
+  currentUsername = data.current_username || currentUsername;
+  currentUserEl.textContent = currentUsername;
+  profileUsernameInput.value = currentUsername;
+  profilePasswordInput.value = "";
+  adminCollections = Array.isArray(data.collections) ? data.collections : [];
+  adminUsers = Array.isArray(data.users) ? data.users : [];
+  renderAdminUsers();
+  return true;
+}
+
+function openCollectionForm(col) {
+  if (col) {
+    editingCollectionName = col.name;
+    collectionFormTitle.textContent = `Editar coleção: ${col.name}`;
+    collectionFormName.value = col.name;
+    collectionFormPath.value = col.path;
+  } else {
+    editingCollectionName = null;
+    collectionFormTitle.textContent = "Nova coleção";
+    collectionFormName.value = "";
+    collectionFormPath.value = "";
+  }
+  collectionForm.classList.remove("hidden");
+}
+
+function closeCollectionForm() {
+  editingCollectionName = null;
+  collectionForm.reset();
+  collectionForm.classList.add("hidden");
+}
+
+function renderAdminCollections() {
+  adminCollectionsList.innerHTML = "";
+  if (adminCollectionDetails.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "admin-hint";
+    empty.textContent = "Nenhuma coleção cadastrada.";
+    adminCollectionsList.appendChild(empty);
+    return;
+  }
+  for (const c of adminCollectionDetails) {
+    const row = document.createElement("div");
+    row.className = "admin-user-row";
+
+    const info = document.createElement("div");
+    info.className = "admin-user-info";
+
+    const top = document.createElement("div");
+    top.className = "admin-user-top";
+
+    const name = document.createElement("strong");
+    name.textContent = c.name;
+    top.appendChild(name);
+
+    const countBadge = document.createElement("span");
+    countBadge.className = "role-badge role-viewer";
+    countBadge.textContent = `${c.items || 0} vídeo${c.items === 1 ? "" : "s"}`;
+    top.appendChild(countBadge);
+
+    if (!c.exists) {
+      const warn = document.createElement("span");
+      warn.className = "role-badge role-warn";
+      warn.textContent = "pasta não encontrada";
+      top.appendChild(warn);
+    }
+
+    info.appendChild(top);
+
+    const pathEl = document.createElement("div");
+    pathEl.className = "admin-user-cols";
+    pathEl.textContent = c.path;
+    info.appendChild(pathEl);
+
+    const actions = document.createElement("div");
+    actions.className = "admin-user-actions";
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "btn-secondary";
+    editBtn.textContent = "Editar";
+    editBtn.addEventListener("click", () => openCollectionForm(c));
+    actions.appendChild(editBtn);
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-secondary btn-danger";
+    delBtn.textContent = "Remover";
+    delBtn.addEventListener("click", async () => {
+      if (!confirm(`Remover a coleção "${c.name}" da configuração? (Os arquivos no disco não serão apagados.)`)) return;
+      const resp = await fetch(`/api/admin/collections/${encodeURIComponent(c.name)}`, {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setAdminFeedback(data.error || "Erro ao remover coleção.", true);
+        return;
+      }
+      setAdminFeedback(`Coleção "${c.name}" removida.`);
+      await Promise.all([loadAdminCollections(), loadAdminUsers()]);
+    });
+    actions.appendChild(delBtn);
+
+    row.appendChild(info);
+    row.appendChild(actions);
+    adminCollectionsList.appendChild(row);
+  }
+}
+
+async function loadAdminCollections() {
+  const response = await fetch("/api/admin/collections", { credentials: "same-origin" });
+  if (response.status === 401) {
+    showLogin();
+    return false;
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    setAdminFeedback(data.error || "Erro ao carregar coleções.", true);
+    return false;
+  }
+  adminCollectionDetails = Array.isArray(data.collections) ? data.collections : [];
+  renderAdminCollections();
+  return true;
+}
+
+async function openAdmin() {
+  if (!isAdminUser()) return;
+  setAdminFeedback("");
+  closeUserForm();
+  closeCollectionForm();
+  appView.classList.add("hidden");
+  detailView.classList.add("hidden");
+  adminView.classList.remove("hidden");
+  await Promise.all([loadAdminUsers(), loadAdminCollections()]);
+}
+
+async function closeAdmin() {
+  closeUserForm();
+  closeCollectionForm();
+  adminView.classList.add("hidden");
+  await loadCatalog();
+}
+
+adminBtn.addEventListener("click", openAdmin);
+adminBackBtn.addEventListener("click", closeAdmin);
+adminNewUserBtn.addEventListener("click", () => openUserForm(null));
+userFormCancelBtn.addEventListener("click", closeUserForm);
+adminNewCollectionBtn.addEventListener("click", () => openCollectionForm(null));
+collectionFormCancelBtn.addEventListener("click", closeCollectionForm);
+
+collectionForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = collectionFormName.value.trim();
+  const path = collectionFormPath.value.trim();
+  if (!name || !path) {
+    setAdminFeedback("Informe o nome e o caminho da coleção.", true);
+    return;
+  }
+
+  const isEdit = editingCollectionName !== null;
+  const url = isEdit
+    ? `/api/admin/collections/${encodeURIComponent(editingCollectionName)}`
+    : "/api/admin/collections";
+  const method = isEdit ? "PUT" : "POST";
+
+  const resp = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ name, path }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setAdminFeedback(data.error || "Erro ao salvar coleção.", true);
+    return;
+  }
+  closeCollectionForm();
+  const extra = data.exists === false ? " (aviso: pasta ainda não existe no disco)" : "";
+  setAdminFeedback((isEdit ? "Coleção atualizada" : "Coleção criada") + extra + ".");
+  await Promise.all([loadAdminCollections(), loadAdminUsers()]);
+});
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const newUsername = profileUsernameInput.value.trim();
+  const newPassword = profilePasswordInput.value;
+  if (!newUsername) {
+    setAdminFeedback("O nome de usuário não pode ficar vazio.", true);
+    return;
+  }
+  const resp = await fetch(`/api/admin/users/${encodeURIComponent(currentUsername)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({
+      username: newUsername,
+      password: newPassword,
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setAdminFeedback(data.error || "Erro ao atualizar perfil.", true);
+    return;
+  }
+  currentUsername = data.username || newUsername;
+  currentUserEl.textContent = currentUsername;
+  profilePasswordInput.value = "";
+  setAdminFeedback("Perfil atualizado com sucesso.");
+  await loadAdminUsers();
+});
+
+userForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const username = userFormUsername.value.trim();
+  const password = userFormPassword.value;
+  const role = userFormRole.value;
+  const collections = Array.from(
+    userFormCollections.querySelectorAll("input[type=checkbox]:checked")
+  ).map((el) => el.value);
+
+  const isEdit = editingUsername !== null;
+  const url = isEdit
+    ? `/api/admin/users/${encodeURIComponent(editingUsername)}`
+    : "/api/admin/users";
+  const method = isEdit ? "PUT" : "POST";
+
+  const resp = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ username, password, role, collections }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setAdminFeedback(data.error || "Erro ao salvar usuário.", true);
+    return;
+  }
+  closeUserForm();
+  setAdminFeedback(isEdit ? "Usuário atualizado." : "Usuário criado.");
+  await loadAdminUsers();
 });
 
 logoutBtn.addEventListener("click", async () => {

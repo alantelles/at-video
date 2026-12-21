@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIST_DIR="${ROOT_DIR}/dist"
+STAGE_DIR="$(mktemp -d)"
+PKG_NAME="at-video-$(date +%Y%m%d)"
+ZIP_PATH="${DIST_DIR}/${PKG_NAME}.zip"
+
+cleanup() {
+  rm -rf "$STAGE_DIR"
+}
+trap cleanup EXIT
+
+echo "1/3 Compilando backend (GOAMD64=v1)..."
+GOOS=linux GOARCH=amd64 GOAMD64=v1 go -C "${ROOT_DIR}/backend" build -ldflags="-s -w" -o streaming-server .
+
+echo "2/3 Preparando arquivos do pacote..."
+mkdir -p "${STAGE_DIR}/${PKG_NAME}/backend" \
+         "${STAGE_DIR}/${PKG_NAME}/frontend" \
+         "${STAGE_DIR}/${PKG_NAME}/nginx"
+
+cp "${ROOT_DIR}/backend/streaming-server" "${STAGE_DIR}/${PKG_NAME}/backend/"
+chmod +x "${STAGE_DIR}/${PKG_NAME}/backend/streaming-server"
+
+cp "${ROOT_DIR}/frontend/index.html" \
+   "${ROOT_DIR}/frontend/style.css" \
+   "${ROOT_DIR}/frontend/app.js" \
+   "${STAGE_DIR}/${PKG_NAME}/frontend/"
+
+cp "${ROOT_DIR}/nginx/streaming.conf" "${STAGE_DIR}/${PKG_NAME}/nginx/"
+cp "${ROOT_DIR}/install.sh" "${STAGE_DIR}/${PKG_NAME}/install.sh"
+cp "${ROOT_DIR}/update.sh" "${STAGE_DIR}/${PKG_NAME}/update.sh"
+chmod +x "${STAGE_DIR}/${PKG_NAME}/install.sh" "${STAGE_DIR}/${PKG_NAME}/update.sh"
+
+cat > "${STAGE_DIR}/${PKG_NAME}/README.txt" <<'EOF'
+AT Video - Pacote de Instalação / Atualização
+=============================================
+
+Instalação nova:
+1. Extraia o arquivo zip no servidor.
+2. Execute o wizard de instalação:
+   ./install.sh
+3. Inicie o servidor:
+   cd backend && ./streaming-server
+
+Atualização de instalação existente:
+1. Extraia o arquivo zip no servidor.
+2. Execute:
+   ./update.sh [diretorio_instalado]
+   (use --rescan para forçar reescan das coleções)
+
+Obs.: Este pacote não inclui config.json, cache, capas nem chaves do TMDB.
+EOF
+
+echo "3/3 Gerando zip..."
+mkdir -p "$DIST_DIR"
+rm -f "$ZIP_PATH"
+(cd "$STAGE_DIR" && zip -r -q "$ZIP_PATH" "$PKG_NAME")
+
+echo "Pacote gerado com sucesso: ${ZIP_PATH}"
+ls -lh "$ZIP_PATH"

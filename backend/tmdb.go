@@ -344,8 +344,13 @@ func (s *Server) handleMetadataEnrich(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, ok := s.getSessionUser(r); !ok {
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+	if !isAdmin(user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Apenas administradores podem buscar dados no TMDB"})
 		return
 	}
 
@@ -365,9 +370,13 @@ func (s *Server) handleMetadataEnrich(w http.ResponseWriter, r *http.Request) {
 		title      string
 	}
 
+	s.cfgMu.RLock()
+	colOrder := append([]string(nil), s.collectionOrder...)
+	s.cfgMu.RUnlock()
+
 	s.catalogMu.RLock()
 	targets := make([]targetRef, 0)
-	for _, colName := range s.collectionOrder {
+	for _, colName := range colOrder {
 		items := s.catalog.Collections[colName]
 		for i, item := range items {
 			if item.TMDBID == 0 && (force || !item.MetaChecked) {
@@ -453,8 +462,13 @@ func (s *Server) handleMetadataSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, ok := s.getSessionUser(r); !ok {
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+	if !isAdmin(user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Apenas administradores podem buscar dados no TMDB"})
 		return
 	}
 
@@ -504,6 +518,10 @@ func (s *Server) handleMetadataSelect(w http.ResponseWriter, r *http.Request) {
 	user, _, ok := s.getSessionUser(r)
 	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+	if !isAdmin(user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Apenas administradores podem alterar metadados do TMDB"})
 		return
 	}
 

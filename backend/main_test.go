@@ -59,8 +59,8 @@ func setupTestServer(t *testing.T) (*Server, string, string) {
 			{Name: "infantil", Path: infantilRoot},
 		},
 		Users: []User{
-			{Username: "admin", Password: "123", Collections: []string{"filmes", "infantil"}},
-			{Username: "kids", Password: "123", Collections: []string{"infantil"}},
+			{Username: "admin", Password: "123", Role: "admin", Collections: []string{"filmes", "infantil"}},
+			{Username: "kids", Password: "123", Role: "viewer", Collections: []string{"infantil"}},
 		},
 	}
 

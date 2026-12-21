@@ -33,7 +33,8 @@
       <div class="header-right">
         <span id="current-user" class="user-badge"></span>
         <button id="enrich-btn" class="btn-secondary hidden" type="button" title="Buscar sinopses e capas faltantes no TMDB">Buscar dados</button>
-        <button id="rescan-btn" class="btn-secondary" type="button" title="Reescanear coleções no disco">Atualizar</button>
+        <button id="rescan-btn" class="btn-secondary hidden" type="button" title="Reescanear coleções no disco">Atualizar</button>
+        <button id="admin-btn" class="btn-secondary hidden" type="button" title="Gerenciar perfil e usuários">Admin</button>
         <button id="logout-btn" class="btn-secondary" type="button">Sair</button>
       </div>
     </header>
@@ -75,6 +76,89 @@
             <div id="tmdb-results" class="tmdb-results"></div>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Painel de Administração -->
+  <section id="admin-view" class="admin-view hidden" aria-label="Administração">
+    <div class="admin-inner">
+      <div class="admin-header">
+        <button id="admin-back-btn" class="btn-back" type="button">&larr; Voltar</button>
+        <h1 class="admin-title">Administração</h1>
+      </div>
+
+      <p id="admin-feedback" class="admin-feedback hidden"></p>
+
+      <div class="admin-grid">
+        <section class="admin-card">
+          <h2>Meu perfil</h2>
+          <p class="admin-hint">Altere seu nome de usuário ou senha. Deixe a senha em branco para manter a atual.</p>
+          <form id="profile-form" class="admin-form">
+            <label for="profile-username">Nome de usuário</label>
+            <input id="profile-username" type="text" required>
+
+            <label for="profile-password">Nova senha (opcional)</label>
+            <input id="profile-password" type="password" autocomplete="new-password" placeholder="Manter senha atual">
+
+            <button type="submit" class="btn-primary">Salvar perfil</button>
+          </form>
+        </section>
+
+        <section class="admin-card admin-card-wide">
+          <div class="admin-card-header">
+            <h2>Usuários</h2>
+            <button id="admin-new-user-btn" type="button" class="btn-secondary">+ Novo usuário</button>
+          </div>
+          <div id="admin-users-list" class="admin-users-list"></div>
+
+          <form id="user-form" class="admin-form admin-user-form hidden">
+            <h3 id="user-form-title">Novo usuário</h3>
+            <label for="user-form-username">Nome de usuário</label>
+            <input id="user-form-username" type="text" required>
+
+            <label for="user-form-password">Senha</label>
+            <input id="user-form-password" type="password" autocomplete="new-password">
+
+            <label for="user-form-role">Papel</label>
+            <select id="user-form-role">
+              <option value="viewer">viewer (apenas assistir)</option>
+              <option value="admin">admin (controle total)</option>
+            </select>
+
+            <fieldset class="admin-fieldset">
+              <legend>Coleções permitidas</legend>
+              <div id="user-form-collections" class="admin-collections-grid"></div>
+            </fieldset>
+
+            <div class="admin-form-actions">
+              <button type="submit" class="btn-primary">Salvar usuário</button>
+              <button id="user-form-cancel-btn" type="button" class="btn-secondary">Cancelar</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="admin-card admin-card-full">
+          <div class="admin-card-header">
+            <h2>Coleções</h2>
+            <button id="admin-new-collection-btn" type="button" class="btn-secondary">+ Nova coleção</button>
+          </div>
+          <div id="admin-collections-list" class="admin-users-list"></div>
+
+          <form id="collection-form" class="admin-form admin-user-form hidden">
+            <h3 id="collection-form-title">Nova coleção</h3>
+            <label for="collection-form-name">Nome da coleção</label>
+            <input id="collection-form-name" type="text" placeholder="ex.: filmes" required>
+
+            <label for="collection-form-path">Caminho da pasta</label>
+            <input id="collection-form-path" type="text" placeholder="ex.: /mnt/hd/filmes" required>
+
+            <div class="admin-form-actions">
+              <button type="submit" class="btn-primary">Salvar coleção</button>
+              <button id="collection-form-cancel-btn" type="button" class="btn-secondary">Cancelar</button>
+            </div>
+          </form>
+        </section>
       </div>
     </div>
   </section>

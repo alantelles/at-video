@@ -69,7 +69,19 @@ type Config struct {
 type User struct {
 	Username    string   `json:"username"`
 	Password    string   `json:"password"`
+	Role        string   `json:"role"`
 	Collections []string `json:"collections"`
+}
+
+func normalizeRole(role string) string {
+	if strings.EqualFold(strings.TrimSpace(role), "admin") {
+		return "admin"
+	}
+	return "viewer"
+}
+
+func isAdmin(user User) bool {
+	return normalizeRole(user.Role) == "admin"
 }
 
 type VideoItem struct {
@@ -91,6 +103,7 @@ type Collection struct {
 
 type CatalogResponse struct {
 	Username    string       `json:"username"`
+	Role        string       `json:"role"`
 	UpdatedAt   string       `json:"updated_at,omitempty"`
 	TMDBEnabled bool         `json:"tmdb_enabled"`
 	Collections []Collection `json:"collections"`
@@ -107,6 +120,8 @@ type LoginRequest struct {
 }
 
 type Server struct {
+	cfgMu           sync.RWMutex
+	configPath      string
 	cfg             Config
 	frontendRoot    string
 	cachePath       string
@@ -202,6 +217,10 @@ func loadConfig(configPath string) (Config, string, string, string, map[string]s
 		collections[name] = absPath
 	}
 
+	for i := range cfg.Users {
+		cfg.Users[i].Role = normalizeRole(cfg.Users[i].Role)
+	}
+
 	return cfg, frontendRoot, cachePath, metadataDir, collections, order, nil
 }
 
@@ -282,9 +301,17 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	}
 	s.catalogMu.RUnlock()
 
-	newCols := make(map[string][]VideoItem, len(s.collectionOrder))
-	for _, name := range s.collectionOrder {
-		root := s.collections[name]
+	s.cfgMu.RLock()
+	colOrder := append([]string(nil), s.collectionOrder...)
+	colRoots := make(map[string]string, len(s.collections))
+	for k, v := range s.collections {
+		colRoots[k] = v
+	}
+	s.cfgMu.RUnlock()
+
+	newCols := make(map[string][]VideoItem, len(colOrder))
+	for _, name := range colOrder {
+		root := colRoots[name]
 		items, err := scanCollectionDir(name, root)
 		if err != nil {
 			log.Printf("erro ao escanear coleção %q (%s): %v", name, root, err)
@@ -399,18 +426,24 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var matched *User
+	var matched User
+	found := false
+	s.cfgMu.RLock()
 	for i := range s.cfg.Users {
 		u := &s.cfg.Users[i]
 		userMatch := subtle.ConstantTimeCompare([]byte(u.Username), []byte(req.Username)) == 1
 		passMatch := subtle.ConstantTimeCompare([]byte(u.Password), []byte(req.Password)) == 1
 		if userMatch && passMatch {
-			matched = u
+			matched = *u
+			matched.Role = normalizeRole(matched.Role)
+			matched.Collections = append([]string(nil), u.Collections...)
+			found = true
 			break
 		}
 	}
+	s.cfgMu.RUnlock()
 
-	if matched == nil {
+	if !found {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Usuário ou senha inválidos"})
 		return
 	}
@@ -422,7 +455,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.sessionsMu.Lock()
-	s.sessions[token] = *matched
+	s.sessions[token] = matched
 	s.sessionsMu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
@@ -434,7 +467,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Secure:   s.isHTTPS(r),
 	})
 
-	writeJSON(w, http.StatusOK, map[string]string{"username": matched.Username})
+	writeJSON(w, http.StatusOK, map[string]string{
+		"username": matched.Username,
+		"role":     matched.Role,
+	})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -620,6 +656,13 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.cfgMu.RLock()
+	validCols := make(map[string]bool, len(s.collections))
+	for k := range s.collections {
+		validCols[k] = true
+	}
+	s.cfgMu.RUnlock()
+
 	s.catalogMu.RLock()
 	updatedAt := ""
 	if !s.catalog.UpdatedAt.IsZero() {
@@ -627,7 +670,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	}
 	collections := make([]Collection, 0, len(user.Collections))
 	for _, colName := range user.Collections {
-		if _, exists := s.collections[colName]; !exists {
+		if !validCols[colName] {
 			continue
 		}
 		cached := s.catalog.Collections[colName]
@@ -642,6 +685,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, CatalogResponse{
 		Username:    user.Username,
+		Role:        normalizeRole(user.Role),
 		UpdatedAt:   updatedAt,
 		TMDBEnabled: s.tmdb != nil,
 		Collections: collections,
@@ -654,8 +698,13 @@ func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, _, ok := s.getSessionUser(r); !ok {
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+	if !isAdmin(user) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "Apenas administradores podem atualizar as coleções"})
 		return
 	}
 
@@ -733,7 +782,9 @@ func (s *Server) authorizeMediaRequest(r *http.Request, rawURI string) (string, 
 		return "", "", http.StatusForbidden
 	}
 
+	s.cfgMu.RLock()
 	colRoot, exists := s.collections[collection]
+	s.cfgMu.RUnlock()
 	if !exists {
 		return "", "", http.StatusNotFound
 	}
@@ -804,6 +855,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/logout", s.handleLogout)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/rescan", s.handleRescan)
+	mux.HandleFunc("/api/admin/users", s.handleAdminUsers)
+	mux.HandleFunc("/api/admin/users/", s.handleAdminUserByName)
+	mux.HandleFunc("/api/admin/collections", s.handleAdminCollections)
+	mux.HandleFunc("/api/admin/collections/", s.handleAdminCollectionByName)
 	mux.HandleFunc("/api/metadata/enrich", s.handleMetadataEnrich)
 	mux.HandleFunc("/api/metadata/search", s.handleMetadataSearch)
 	mux.HandleFunc("/api/metadata/select", s.handleMetadataSelect)
@@ -816,15 +871,39 @@ func (s *Server) routes() http.Handler {
 
 func main() {
 	configPath := flag.String("config", "config.json", "Caminho para o arquivo config.json")
+	portOverride := flag.String("port", "", "Porta HTTP para o servidor (sobrescreve o valor de config.json)")
+	doRescan := flag.Bool("rescan", false, "Executa o reescan das coleções (preservando metadados do cache) e encerra")
 	flag.Parse()
 
 	cfg, frontendRoot, cachePath, metadataDir, collections, order, err := loadConfig(*configPath)
 	if err != nil {
 		log.Fatalf("erro ao carregar configuração %q: %v", *configPath, err)
 	}
+	if p := strings.TrimSpace(*portOverride); p != "" {
+		cfg.Port = strings.TrimPrefix(p, ":")
+	}
+
+	absConfigPath, err := filepath.Abs(*configPath)
+	if err != nil {
+		absConfigPath = *configPath
+	}
 
 	srv := newServer(cfg, frontendRoot, cachePath, collections, order)
+	srv.configPath = absConfigPath
 	srv.metadataDir = metadataDir
+
+	if *doRescan {
+		if err := srv.loadCatalogCache(); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("aviso: cache anterior inválido em %s (%v), recriando do zero...", cachePath, err)
+		}
+		cache, err := srv.rescanAll()
+		if err != nil {
+			log.Fatalf("erro ao reescanear coleções: %v", err)
+		}
+		log.Printf("Reescan concluído (%d coleções).", len(cache.Collections))
+		return
+	}
+
 	srv.initCatalog()
 
 	addr := ":" + cfg.Port
