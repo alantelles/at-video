@@ -602,6 +602,34 @@ body {
   border-color: var(--accent);
 }
 
+.subtitle-offset-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 0 2px;
+}
+
+.subtitle-offset-value {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 36px;
+  text-align: center;
+}
+
+.subtitle-status {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.subtitle-status.is-error {
+  color: #ff8b8b;
+}
+
 .player-title {
   font-size: 1.05rem;
   font-weight: 600;
@@ -625,6 +653,7 @@ body {
 }
 
 .player-wrapper {
+  position: relative;
   flex: 1;
   min-height: 0;
   background: #000;
@@ -636,10 +665,71 @@ body {
 
 #video-player {
   width: 100%;
-  height: 100%;
-  max-height: 100%;
+  flex: 1;
+  min-height: 0;
   background: #000;
   outline: none;
+  cursor: pointer;
+}
+
+.stream-seek-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 18px 12px;
+  background: rgba(0, 0, 0, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.stream-seek-bar input[type="range"] {
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#stream-seek-range {
+  flex: 1;
+  min-width: 80px;
+}
+
+.player-volume-range {
+  width: 76px;
+}
+
+.player-ctrl-btn {
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 4px 8px;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.player-ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.player-ctrl-text {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.player-ctrl-text:hover {
+  color: var(--text);
+}
+
+.stream-time {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+  text-align: center;
+  flex-shrink: 0;
 }
 
 .player-error-box {

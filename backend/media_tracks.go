@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -428,6 +430,153 @@ func (s *Server) handleMediaTracks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) subtitleCachePath(absVideo string, streamIdx int) string {
+	dir := filepath.Join(s.metadataDir, "subtitles")
+	var size int64
+	var modTime int64
+	if info, err := os.Stat(absVideo); err == nil {
+		size = info.Size()
+		modTime = info.ModTime().Unix()
+	}
+	key := fmt.Sprintf("%s|%d|%d|%d", absVideo, size, modTime, streamIdx)
+	sum := sha256.Sum256([]byte(key))
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+".vtt")
+}
+
+func (s *Server) extractEmbeddedSubtitle(ctx context.Context, absVideo string, streamIdx int, cachePath string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "ffmpeg",
+		"-nostdin",
+		"-v", "error",
+		"-i", absVideo,
+		"-vn", "-an", "-dn",
+		"-map", fmt.Sprintf("0:%d", streamIdx),
+		"-f", "webvtt",
+		"-",
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, fmt.Errorf("erro ao criar pipe: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("erro ao iniciar ffmpeg: %w", err)
+	}
+	var out bytes.Buffer
+	_, _ = io.Copy(&out, stdout)
+	if err := cmd.Wait(); err != nil {
+		return nil, fmt.Errorf("%w (%s)", err, strings.TrimSpace(stderr.String()))
+	}
+	vttBytes := out.Bytes()
+	if len(vttBytes) > 0 && cachePath != "" {
+		if mkErr := os.MkdirAll(filepath.Dir(cachePath), 0o755); mkErr == nil {
+			tmp := cachePath + ".tmp"
+			if wErr := os.WriteFile(tmp, vttBytes, 0o644); wErr == nil {
+				_ = os.Rename(tmp, cachePath)
+			}
+		}
+	}
+	return vttBytes, nil
+}
+
+func (s *Server) mediaURLToAbsPath(mediaURL string) (string, error) {
+	colName, relInside, ok := validateMediaURI(mediaURL)
+	if !ok {
+		return "", fmt.Errorf("URI de mídia inválida: %s", mediaURL)
+	}
+	s.cfgMu.RLock()
+	colRoot, exists := s.collections[colName]
+	s.cfgMu.RUnlock()
+	if !exists {
+		return "", fmt.Errorf("coleção não encontrada: %s", colName)
+	}
+	target := filepath.Join(colRoot, filepath.FromSlash(relInside))
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return "", err
+	}
+	if info, err := os.Stat(absTarget); err != nil || info.IsDir() {
+		return "", fmt.Errorf("arquivo não encontrado: %s", absTarget)
+	}
+	return absTarget, nil
+}
+
+func (s *Server) extractAllSubtitles(collectionFilter string) (videosChecked, extracted, skipped, failed int) {
+	s.catalogMu.RLock()
+	colNames := make([]string, 0, len(s.catalog.Collections))
+	for name := range s.catalog.Collections {
+		if collectionFilter != "" && name != collectionFilter {
+			continue
+		}
+		colNames = append(colNames, name)
+	}
+	sort.Strings(colNames)
+	snapshot := make(map[string][]VideoItem, len(colNames))
+	for _, name := range colNames {
+		items := make([]VideoItem, len(s.catalog.Collections[name]))
+		copy(items, s.catalog.Collections[name])
+		snapshot[name] = items
+	}
+	s.catalogMu.RUnlock()
+
+	if len(colNames) == 0 {
+		if collectionFilter != "" {
+			log.Printf("Nenhuma coleção encontrada com o nome %q.", collectionFilter)
+		} else {
+			log.Printf("Nenhuma coleção no catálogo para extrair legendas.")
+		}
+		return 0, 0, 0, 0
+	}
+
+	for _, colName := range colNames {
+		items := snapshot[colName]
+		log.Printf("Verificando coleção %q (%d vídeos)...", colName, len(items))
+		for _, item := range items {
+			videosChecked++
+			absVideo, err := s.mediaURLToAbsPath(item.Path)
+			if err != nil {
+				log.Printf("  [erro] %s: %v", item.Title, err)
+				failed++
+				continue
+			}
+
+			probeCtx, probeCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			probe, err := probeMedia(probeCtx, absVideo)
+			probeCancel()
+			if err != nil {
+				log.Printf("  [erro] ffprobe falhou para %s: %v", filepath.Base(absVideo), err)
+				failed++
+				continue
+			}
+
+			_, _, _, embSubs := parseTracksFromProbe(probe)
+			for _, sub := range embSubs {
+				if !sub.Supported {
+					continue
+				}
+				cachePath := s.subtitleCachePath(absVideo, sub.StreamIdx)
+				if info, err := os.Stat(cachePath); err == nil && info.Size() > 0 {
+					skipped++
+					continue
+				}
+
+				log.Printf("  [extraindo] %s | stream %d (%s)...", filepath.Base(absVideo), sub.StreamIdx, sub.Label)
+				extCtx, extCancel := context.WithTimeout(context.Background(), 10*time.Minute)
+				vttBytes, err := s.extractEmbeddedSubtitle(extCtx, absVideo, sub.StreamIdx, cachePath)
+				extCancel()
+				if err != nil {
+					log.Printf("  [erro] %s | stream %d: %v", filepath.Base(absVideo), sub.StreamIdx, err)
+					failed++
+					continue
+				}
+				log.Printf("  [ok] %s | stream %d (%d bytes)", filepath.Base(absVideo), sub.StreamIdx, len(vttBytes))
+				extracted++
+			}
+		}
+	}
+	return videosChecked, extracted, skipped, failed
+}
+
 func (s *Server) handleMediaSubtitle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "Método não permitido", http.StatusMethodNotAllowed)
@@ -480,36 +629,27 @@ func (s *Server) handleMediaSubtitle(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Índice de legenda inválido", http.StatusBadRequest)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+
+		cachePath := s.subtitleCachePath(absVideo, streamIdx)
+		if cached, err := os.ReadFile(cachePath); err == nil && len(cached) > 0 {
+			w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			_, _ = w.Write(cached)
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "ffmpeg",
-			"-v", "error",
-			"-i", absVideo,
-			"-map", fmt.Sprintf("0:%d", streamIdx),
-			"-f", "webvtt",
-			"-",
-		)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		stdout, err := cmd.StdoutPipe()
+		vttBytes, err := s.extractEmbeddedSubtitle(ctx, absVideo, streamIdx, cachePath)
 		if err != nil {
-			http.Error(w, "Erro ao extrair legenda", http.StatusInternalServerError)
-			return
-		}
-		if err := cmd.Start(); err != nil {
-			http.Error(w, "Erro ao iniciar extração de legenda", http.StatusInternalServerError)
-			return
-		}
-		var out bytes.Buffer
-		_, _ = io.Copy(&out, stdout)
-		if err := cmd.Wait(); err != nil {
-			log.Printf("erro ffmpeg legenda %s stream %d: %v (%s)", absVideo, streamIdx, err, strings.TrimSpace(stderr.String()))
+			log.Printf("erro ffmpeg legenda %s stream %d: %v", absVideo, streamIdx, err)
 			http.Error(w, "Não foi possível extrair esta legenda", http.StatusUnprocessableEntity)
 			return
 		}
+		log.Printf("legenda extraída %s stream %d (%d bytes)", filepath.Base(absVideo), streamIdx, len(vttBytes))
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		_, _ = w.Write(out.Bytes())
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+		_, _ = w.Write(vttBytes)
 		return
 
 	default:
@@ -566,15 +706,16 @@ func (s *Server) handleMediaStream(w http.ResponseWriter, r *http.Request) {
 		audioChannels = audioTracks[audioIdx].Channels
 	}
 
-	args := []string{"-v", "error"}
+	args := []string{"-nostdin", "-v", "error"}
 	if startSec > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", startSec))
+		args = append(args, "-ss", fmt.Sprintf("%.3f", startSec), "-noaccurate_seek")
 	}
 	args = append(args,
 		"-i", absVideo,
 		"-map", "0:v:0",
 		"-map", fmt.Sprintf("0:a:%d", audioIdx),
 		"-sn",
+		"-avoid_negative_ts", "make_zero",
 	)
 
 	if videoCodec == "h264" || videoCodec == "" {

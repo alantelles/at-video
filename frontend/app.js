@@ -84,15 +84,34 @@ const audioTrackWrap = document.getElementById("audio-track-wrap");
 const audioTrackSelect = document.getElementById("audio-track-select");
 const subtitleTrackWrap = document.getElementById("subtitle-track-wrap");
 const subtitleTrackSelect = document.getElementById("subtitle-track-select");
+const subtitleOffsetWrap = document.getElementById("subtitle-offset-wrap");
+const subtitleOffsetMinus = document.getElementById("subtitle-offset-minus");
+const subtitleOffsetPlus = document.getElementById("subtitle-offset-plus");
+const subtitleOffsetValue = document.getElementById("subtitle-offset-value");
+const subtitleStatus = document.getElementById("subtitle-status");
+const streamSeekBar = document.getElementById("stream-seek-bar");
+const streamSeekRange = document.getElementById("stream-seek-range");
+const streamTimeCurrent = document.getElementById("stream-time-current");
+const streamTimeDuration = document.getElementById("stream-time-duration");
+const playerPlayToggle = document.getElementById("player-play-toggle");
+const playerBack10 = document.getElementById("player-back-10");
+const playerFwd10 = document.getElementById("player-fwd-10");
+const playerMuteToggle = document.getElementById("player-mute-toggle");
+const playerVolumeRange = document.getElementById("player-volume-range");
+const playerFullscreenBtn = document.getElementById("player-fullscreen-btn");
 
 let currentPlayerItem = null;
 let currentAudioTracks = [];
 let currentSubtitleTracks = [];
 let currentVideoCodec = "";
+let currentMediaDuration = 0;
 let disableVideoTranscode = false;
-let currentAudioIndex = 0;
+let currentAudioValue = "default"; // "default" ou string do índice ("0", "1", ...)
 let currentSubtitleId = "";
+let currentSubtitleDelay = 0; // segundos (+ atrasa legenda, - adianta legenda)
+let currentSubtitleRawVtt = "";
 let currentStreamOffset = 0;
+let isSeekingStream = false;
 let currentTrackObjectUrl = null;
 let currentVideoMode = "direct"; // "direct" | "stream"
 let tracksRequestSeq = 0;
@@ -224,18 +243,104 @@ function clearVideoSubtitleTracks() {
   }
 }
 
+function formatClockTime(totalSec) {
+  const secTotal = Math.max(0, Math.floor(totalSec || 0));
+  const h = Math.floor(secTotal / 3600);
+  const m = Math.floor((secTotal % 3600) / 60);
+  const s = secTotal % 60;
+  if (h > 0) {
+    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function getEffectiveDuration() {
+  if (currentMediaDuration > 0 && Number.isFinite(currentMediaDuration)) {
+    return currentMediaDuration;
+  }
+  if (videoPlayer.duration && Number.isFinite(videoPlayer.duration)) {
+    return videoPlayer.duration;
+  }
+  return 0;
+}
+
+function getEffectiveCurrentTime() {
+  return (currentVideoMode === "stream" ? currentStreamOffset : 0) + (videoPlayer.currentTime || 0);
+}
+
+function syncPlayerControlState() {
+  playerPlayToggle.textContent = videoPlayer.paused ? "▶" : "❚❚";
+  playerMuteToggle.textContent = videoPlayer.muted || videoPlayer.volume === 0 ? "🔇" : "🔊";
+  playerVolumeRange.value = String(videoPlayer.muted ? 0 : videoPlayer.volume);
+}
+
+function updateStreamSeekBarVisibility() {
+  const dur = getEffectiveDuration();
+  streamSeekRange.max = String(dur > 0 ? Math.floor(dur) : 100);
+  streamTimeDuration.textContent = formatClockTime(dur);
+  if (!isSeekingStream) {
+    const cur = dur > 0 ? Math.min(dur, getEffectiveCurrentTime()) : getEffectiveCurrentTime();
+    streamSeekRange.value = String(Math.floor(cur));
+    streamTimeCurrent.textContent = formatClockTime(cur);
+  }
+  syncPlayerControlState();
+}
+
+function seekToTime(targetSec) {
+  if (!currentPlayerItem) return;
+  const dur = getEffectiveDuration();
+  const clamped = Math.max(0, dur > 0 ? Math.min(dur, targetSec) : targetSec);
+  if (currentVideoMode === "stream" && currentAudioValue !== "default") {
+    const wasPaused = videoPlayer.paused;
+    startAudioStream(Number(currentAudioValue), clamped, wasPaused);
+    return;
+  }
+  videoPlayer.currentTime = clamped;
+  streamSeekRange.value = String(Math.floor(clamped));
+  streamTimeCurrent.textContent = formatClockTime(clamped);
+}
+
+function setSubtitleStatus(text, isError = false) {
+  if (!text) {
+    subtitleStatus.textContent = "";
+    subtitleStatus.classList.add("hidden");
+    subtitleStatus.classList.remove("is-error");
+    return;
+  }
+  subtitleStatus.textContent = text;
+  subtitleStatus.classList.toggle("is-error", isError);
+  subtitleStatus.classList.remove("hidden");
+}
+
+function updateSubtitleOffsetUI() {
+  const show = Boolean(currentSubtitleId);
+  subtitleOffsetWrap.classList.toggle("hidden", !show);
+  const sign = currentSubtitleDelay > 0 ? "+" : "";
+  subtitleOffsetValue.textContent = `${sign}${currentSubtitleDelay.toFixed(1)}s`;
+}
+
 function resetPlayerTrackControls() {
   currentAudioTracks = [];
   currentSubtitleTracks = [];
   currentVideoCodec = "";
-  currentAudioIndex = 0;
+  currentMediaDuration = 0;
+  currentAudioValue = "default";
   currentSubtitleId = "";
+  currentSubtitleDelay = 0;
+  currentSubtitleRawVtt = "";
   currentStreamOffset = 0;
+  isSeekingStream = false;
   currentVideoMode = "direct";
   audioTrackSelect.innerHTML = "";
   subtitleTrackSelect.innerHTML = "";
   audioTrackWrap.classList.add("hidden");
   subtitleTrackWrap.classList.add("hidden");
+  subtitleOffsetWrap.classList.add("hidden");
+  streamSeekRange.value = "0";
+  streamSeekRange.max = "100";
+  streamTimeCurrent.textContent = "00:00";
+  streamTimeDuration.textContent = "00:00";
+  setSubtitleStatus("");
   clearVideoSubtitleTracks();
 }
 
@@ -313,8 +418,9 @@ function formatVttTime(totalSec) {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
 }
 
-function shiftVttTimestamps(vttText, offsetSec) {
-  if (!offsetSec || offsetSec <= 0) {
+function shiftVttTimestamps(vttText, shiftSec) {
+  // shiftSec > 0 atrasa a legenda; shiftSec < 0 adianta a legenda.
+  if (!shiftSec) {
     return vttText;
   }
   const lines = vttText.replace(/\r\n/g, "\n").split("\n");
@@ -328,16 +434,18 @@ function shiftVttTimestamps(vttText, offsetSec) {
     }
     const start = parseVttTime(match[1]);
     const end = parseVttTime(match[2]);
-    if (start === null || end === null || end <= offsetSec) {
-      // Pula este cue inteiro se terminou antes do offset
-      out.pop();
+    if (start === null || end === null || end + shiftSec <= 0) {
+      // Pula este cue inteiro se terminou antes do início
+      if (out.length > 0 && out[out.length - 1].trim() !== "") {
+        out.pop();
+      }
       while (i + 1 < lines.length && lines[i + 1].trim() !== "") {
         i++;
       }
       continue;
     }
-    const newStart = Math.max(0, start - offsetSec);
-    const newEnd = Math.max(newStart + 0.05, end - offsetSec);
+    const newStart = Math.max(0, start + shiftSec);
+    const newEnd = Math.max(newStart + 0.05, end + shiftSec);
     out.push(`${formatVttTime(newStart)} --> ${formatVttTime(newEnd)}${match[3] || ""}`);
   }
   return out.join("\n");
@@ -356,9 +464,54 @@ function buildSubtitleUrl(item, track) {
   return `/api/media/subtitle?${params.toString()}`;
 }
 
-async function applySelectedSubtitle(subId) {
-  currentSubtitleId = subId || "";
+function renderSubtitleFromRaw(trackInfo) {
   clearVideoSubtitleTracks();
+  if (!currentSubtitleRawVtt || !trackInfo) {
+    return;
+  }
+  const baseOffset = currentVideoMode === "stream" ? -currentStreamOffset : 0;
+  const totalShift = baseOffset + currentSubtitleDelay;
+  const vtt = totalShift !== 0 ? shiftVttTimestamps(currentSubtitleRawVtt, totalShift) : currentSubtitleRawVtt;
+  const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
+  currentTrackObjectUrl = URL.createObjectURL(blob);
+
+  const trackEl = document.createElement("track");
+  trackEl.kind = "subtitles";
+  trackEl.label = trackInfo.label;
+  trackEl.srclang = trackInfo.language || "und";
+  trackEl.src = currentTrackObjectUrl;
+  trackEl.default = true;
+  videoPlayer.appendChild(trackEl);
+
+  const activate = () => {
+    for (let i = 0; i < videoPlayer.textTracks.length; i++) {
+      videoPlayer.textTracks[i].mode = "disabled";
+    }
+    if (trackEl.track) {
+      trackEl.track.mode = "showing";
+    }
+  };
+  trackEl.addEventListener("load", () => {
+    activate();
+    setSubtitleStatus("");
+  }, { once: true });
+  trackEl.addEventListener("error", () => {
+    setSubtitleStatus("Erro ao exibir legenda", true);
+  }, { once: true });
+  activate();
+  setSubtitleStatus("");
+}
+
+async function applySelectedSubtitle(subId) {
+  const changedTrack = subId !== currentSubtitleId;
+  currentSubtitleId = subId || "";
+  if (changedTrack) {
+    currentSubtitleDelay = 0;
+    currentSubtitleRawVtt = "";
+  }
+  updateSubtitleOffsetUI();
+  clearVideoSubtitleTracks();
+  setSubtitleStatus("");
 
   if (!currentSubtitleId || !currentPlayerItem) {
     return;
@@ -368,58 +521,81 @@ async function applySelectedSubtitle(subId) {
     return;
   }
 
+  if (currentSubtitleRawVtt) {
+    renderSubtitleFromRaw(trackInfo);
+    return;
+  }
+
   const itemRef = currentPlayerItem;
-  const offset = currentVideoMode === "stream" ? currentStreamOffset : 0;
+  if (trackInfo.source === "embedded") {
+    setSubtitleStatus("Extraindo legenda...");
+  } else {
+    setSubtitleStatus("Carregando legenda...");
+  }
   try {
     const resp = await fetch(buildSubtitleUrl(itemRef, trackInfo), {
       credentials: "same-origin",
     });
-    if (!resp.ok || currentPlayerItem !== itemRef || currentSubtitleId !== subId) {
+    if (currentPlayerItem !== itemRef || currentSubtitleId !== subId) {
       return;
     }
-    let vtt = await resp.text();
-    if (offset > 0) {
-      vtt = shiftVttTimestamps(vtt, offset);
+    if (!resp.ok) {
+      setSubtitleStatus("Falha ao carregar legenda", true);
+      return;
     }
-    const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
-    currentTrackObjectUrl = URL.createObjectURL(blob);
-
-    const trackEl = document.createElement("track");
-    trackEl.kind = "subtitles";
-    trackEl.label = trackInfo.label;
-    trackEl.srclang = trackInfo.language || "und";
-    trackEl.src = currentTrackObjectUrl;
-    trackEl.default = true;
-    videoPlayer.appendChild(trackEl);
-
-    const activate = () => {
-      for (let i = 0; i < videoPlayer.textTracks.length; i++) {
-        videoPlayer.textTracks[i].mode = i === 0 ? "showing" : "disabled";
-      }
-    };
-    trackEl.addEventListener("load", activate, { once: true });
-    activate();
+    currentSubtitleRawVtt = await resp.text();
+    renderSubtitleFromRaw(trackInfo);
   } catch {
-    // Falha silenciosa se a legenda não puder ser carregada.
+    if (currentPlayerItem === itemRef && currentSubtitleId === subId) {
+      setSubtitleStatus("Erro ao carregar legenda", true);
+    }
   }
 }
+
+subtitleOffsetMinus.addEventListener("click", () => {
+  if (!currentSubtitleId) return;
+  currentSubtitleDelay = Math.round((currentSubtitleDelay - 0.5) * 10) / 10;
+  updateSubtitleOffsetUI();
+  const trackInfo = currentSubtitleTracks.find((t) => t.id === currentSubtitleId);
+  if (trackInfo && currentSubtitleRawVtt) {
+    renderSubtitleFromRaw(trackInfo);
+  }
+});
+
+subtitleOffsetPlus.addEventListener("click", () => {
+  if (!currentSubtitleId) return;
+  currentSubtitleDelay = Math.round((currentSubtitleDelay + 0.5) * 10) / 10;
+  updateSubtitleOffsetUI();
+  const trackInfo = currentSubtitleTracks.find((t) => t.id === currentSubtitleId);
+  if (trackInfo && currentSubtitleRawVtt) {
+    renderSubtitleFromRaw(trackInfo);
+  }
+});
 
 function renderPlayerTrackSelects(audioTracks, subtitleTracks) {
   currentAudioTracks = Array.isArray(audioTracks) ? audioTracks : [];
   currentSubtitleTracks = Array.isArray(subtitleTracks) ? subtitleTracks : [];
 
   audioTrackSelect.innerHTML = "";
-  if (currentAudioTracks.length > 1) {
+  if (currentAudioTracks.length > 0) {
+    const defaultOpt = document.createElement("option");
+    defaultOpt.value = "default";
+    defaultOpt.textContent = "Padrão (direto)";
+    if (currentAudioValue === "default") {
+      defaultOpt.selected = true;
+    }
+    audioTrackSelect.appendChild(defaultOpt);
+
     currentAudioTracks.forEach((tr) => {
       const opt = document.createElement("option");
       opt.value = String(tr.index);
       opt.textContent = tr.label;
-      if (tr.index === currentAudioIndex) {
+      if (String(tr.index) === currentAudioValue) {
         opt.selected = true;
       }
       audioTrackSelect.appendChild(opt);
     });
-    audioTrackWrap.classList.remove("hidden");
+    audioTrackWrap.classList.toggle("hidden", currentAudioTracks.length <= 1);
   } else {
     audioTrackWrap.classList.add("hidden");
   }
@@ -461,28 +637,49 @@ async function loadTracksForItem(item, seq) {
       return;
     }
     currentVideoCodec = data.video_codec || "";
+    currentMediaDuration = Number(data.duration || 0);
     disableVideoTranscode = Boolean(data.disable_video_transcode);
     renderPlayerTrackSelects(data.audio_tracks || [], data.subtitles || []);
+    updateStreamSeekBarVisibility();
   } catch {
     // Mantém reprodução direta mesmo se a consulta de faixas falhar.
   }
 }
 
-function switchAudioTrack(newAudioIdx) {
+function startAudioStream(audioIdx, startSec, wasPaused) {
+  currentAudioValue = String(audioIdx);
+  currentVideoMode = "stream";
+  currentStreamOffset = startSec > 0.5 ? startSec : 0;
+  const params = new URLSearchParams({
+    path: currentPlayerItem.path,
+    audio: String(audioIdx),
+  });
+  if (currentStreamOffset > 0) {
+    params.set("start", currentStreamOffset.toFixed(2));
+  }
+  videoPlayer.src = `/api/media/stream?${params.toString()}`;
+  updateStreamSeekBarVisibility();
+  if (currentSubtitleId) {
+    applySelectedSubtitle(currentSubtitleId);
+  }
+  if (!wasPaused) {
+    videoPlayer.play().catch(() => {});
+  }
+}
+
+function switchAudioTrack(selectedValue) {
   if (!currentPlayerItem) return;
-  const idx = Number(newAudioIdx);
-  if (Number.isNaN(idx) || idx < 0) return;
 
   const wasPaused = videoPlayer.paused;
   const currentPos =
     (currentVideoMode === "stream" ? currentStreamOffset : 0) + (videoPlayer.currentTime || 0);
-  const trackInfo = currentAudioTracks.find((t) => t.index === idx);
   hidePlayerError();
 
-  if (idx === 0 && (!trackInfo || trackInfo.compatible)) {
-    currentAudioIndex = idx;
+  if (selectedValue === "default") {
+    currentAudioValue = "default";
     currentVideoMode = "direct";
     currentStreamOffset = 0;
+    updateStreamSeekBarVisibility();
     videoPlayer.src = currentPlayerItem.path;
     videoPlayer.addEventListener(
       "loadedmetadata",
@@ -502,32 +699,91 @@ function switchAudioTrack(newAudioIdx) {
     return;
   }
 
+  const idx = Number(selectedValue);
+  if (Number.isNaN(idx) || idx < 0) return;
+
   if (disableVideoTranscode && currentVideoCodec && currentVideoCodec !== "h264") {
-    audioTrackSelect.value = String(currentAudioIndex);
+    audioTrackSelect.value = currentAudioValue;
     showPlayerError(
       `Não é possível reproduzir esta faixa de áudio: o vídeo está em ${currentVideoCodec.toUpperCase()} e a conversão em tempo real está desabilitada.`
     );
     return;
   }
 
-  currentAudioIndex = idx;
-  currentVideoMode = "stream";
-  currentStreamOffset = currentPos > 0.5 ? currentPos : 0;
-  const params = new URLSearchParams({
-    path: currentPlayerItem.path,
-    audio: String(idx),
-  });
-  if (currentStreamOffset > 0) {
-    params.set("start", currentStreamOffset.toFixed(2));
-  }
-  videoPlayer.src = `/api/media/stream?${params.toString()}`;
-  if (currentSubtitleId) {
-    applySelectedSubtitle(currentSubtitleId);
-  }
-  if (!wasPaused) {
-    videoPlayer.play().catch(() => {});
-  }
+  startAudioStream(idx, currentPos, wasPaused);
 }
+
+videoPlayer.addEventListener("loadedmetadata", updateStreamSeekBarVisibility);
+videoPlayer.addEventListener("durationchange", updateStreamSeekBarVisibility);
+videoPlayer.addEventListener("play", syncPlayerControlState);
+videoPlayer.addEventListener("pause", syncPlayerControlState);
+videoPlayer.addEventListener("volumechange", syncPlayerControlState);
+
+videoPlayer.addEventListener("click", () => {
+  if (videoPlayer.paused) {
+    videoPlayer.play().catch(() => {});
+  } else {
+    videoPlayer.pause();
+  }
+});
+
+playerPlayToggle.addEventListener("click", () => {
+  if (videoPlayer.paused) {
+    videoPlayer.play().catch(() => {});
+  } else {
+    videoPlayer.pause();
+  }
+});
+
+playerBack10.addEventListener("click", () => {
+  seekToTime(getEffectiveCurrentTime() - 10);
+});
+
+playerFwd10.addEventListener("click", () => {
+  seekToTime(getEffectiveCurrentTime() + 10);
+});
+
+playerMuteToggle.addEventListener("click", () => {
+  videoPlayer.muted = !videoPlayer.muted;
+  syncPlayerControlState();
+});
+
+playerVolumeRange.addEventListener("input", () => {
+  const val = Number(playerVolumeRange.value);
+  videoPlayer.volume = val;
+  videoPlayer.muted = val === 0;
+  syncPlayerControlState();
+});
+
+playerFullscreenBtn.addEventListener("click", () => {
+  if (document.fullscreenElement && document.exitFullscreen) {
+    document.exitFullscreen().catch(() => {});
+  } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+    document.webkitExitFullscreen();
+  } else {
+    requestVideoFullscreen();
+  }
+});
+
+videoPlayer.addEventListener("timeupdate", () => {
+  if (isSeekingStream) {
+    return;
+  }
+  const dur = getEffectiveDuration();
+  const cur = dur > 0 ? Math.min(dur, getEffectiveCurrentTime()) : getEffectiveCurrentTime();
+  streamSeekRange.value = String(Math.floor(cur));
+  streamTimeCurrent.textContent = formatClockTime(cur);
+});
+
+streamSeekRange.addEventListener("input", () => {
+  isSeekingStream = true;
+  streamTimeCurrent.textContent = formatClockTime(Number(streamSeekRange.value || 0));
+});
+
+streamSeekRange.addEventListener("change", () => {
+  isSeekingStream = false;
+  seekToTime(Number(streamSeekRange.value || 0));
+});
 
 audioTrackSelect.addEventListener("change", () => {
   switchAudioTrack(audioTrackSelect.value);

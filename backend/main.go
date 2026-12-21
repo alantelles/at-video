@@ -882,6 +882,8 @@ func main() {
 	configPath := flag.String("config", "config.json", "Caminho para o arquivo config.json")
 	portOverride := flag.String("port", "", "Porta HTTP para o servidor (sobrescreve o valor de config.json)")
 	doRescan := flag.Bool("rescan", false, "Executa o reescan das coleções (preservando metadados do cache) e encerra")
+	doExtractSubs := flag.Bool("extract-subtitles", false, "Extrai legendas embutidas das coleções para o cache e encerra")
+	subCollection := flag.String("collection", "", "Filtra uma coleção específica ao usar -extract-subtitles")
 	flag.Parse()
 
 	cfg, frontendRoot, cachePath, metadataDir, collections, order, err := loadConfig(*configPath)
@@ -910,6 +912,17 @@ func main() {
 			log.Fatalf("erro ao reescanear coleções: %v", err)
 		}
 		log.Printf("Reescan concluído (%d coleções).", len(cache.Collections))
+		if !*doExtractSubs {
+			return
+		}
+	}
+
+	if *doExtractSubs {
+		if !*doRescan {
+			srv.initCatalog()
+		}
+		checked, extracted, skipped, failed := srv.extractAllSubtitles(strings.TrimSpace(*subCollection))
+		log.Printf("Extração de legendas concluída: %d vídeo(s), %d extraída(s), %d já em cache, %d erro(s).", checked, extracted, skipped, failed)
 		return
 	}
 
