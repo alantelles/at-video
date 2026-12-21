@@ -1,8 +1,18 @@
 const loginView = document.getElementById("login-view");
+const profilesPicker = document.getElementById("profiles-picker");
+const profilesGrid = document.getElementById("profiles-grid");
+const profilesError = document.getElementById("profiles-error");
+const showLoginFormBtn = document.getElementById("show-login-form-btn");
+const loginCard = document.getElementById("login-card");
+const loginSubtitle = document.getElementById("login-subtitle");
+const backToProfilesBtn = document.getElementById("back-to-profiles-btn");
 const appView = document.getElementById("app-view");
 const loginForm = document.getElementById("login-form");
+const loginUsernameInput = document.getElementById("username");
+const loginPasswordInput = document.getElementById("password");
 const loginError = document.getElementById("login-error");
 const currentUserEl = document.getElementById("current-user");
+const switchProfileBtn = document.getElementById("switch-profile-btn");
 const enrichBtn = document.getElementById("enrich-btn");
 const rescanBtn = document.getElementById("rescan-btn");
 const adminBtn = document.getElementById("admin-btn");
@@ -23,6 +33,8 @@ const userFormTitle = document.getElementById("user-form-title");
 const userFormUsername = document.getElementById("user-form-username");
 const userFormPassword = document.getElementById("user-form-password");
 const userFormRole = document.getElementById("user-form-role");
+const userFormShowInProfiles = document.getElementById("user-form-show-in-profiles");
+const userFormProfileHint = document.getElementById("user-form-profile-hint");
 const userFormCollections = document.getElementById("user-form-collections");
 const userFormCancelBtn = document.getElementById("user-form-cancel-btn");
 const adminNewCollectionBtn = document.getElementById("admin-new-collection-btn");
@@ -45,6 +57,7 @@ let tmdbEnabled = false;
 let adminCollections = [];
 let adminCollectionDetails = [];
 let adminUsers = [];
+let availableProfiles = [];
 let editingUsername = null;
 let editingCollectionName = null;
 
@@ -62,7 +75,15 @@ const detailTitle = document.getElementById("detail-title");
 const detailOverview = document.getElementById("detail-overview");
 const backBtn = document.getElementById("back-btn");
 const playBtn = document.getElementById("play-btn");
+const convertMediaBtn = document.getElementById("convert-media-btn");
+const deleteBackupBtn = document.getElementById("delete-backup-btn");
+const detailConvertStatus = document.getElementById("detail-convert-status");
+const detailConvertProgress = document.getElementById("detail-convert-progress");
+const detailConvertProgressBar = document.getElementById("detail-convert-progress-bar");
+const detailConvertProgressText = document.getElementById("detail-convert-progress-text");
 const searchMetaBtn = document.getElementById("search-meta-btn");
+
+let conversionPollTimer = null;
 const tmdbPanel = document.getElementById("tmdb-search-panel");
 const tmdbSearchForm = document.getElementById("tmdb-search-form");
 const tmdbQueryInput = document.getElementById("tmdb-query-input");
@@ -115,13 +136,164 @@ let isSeekingStream = false;
 let currentTrackObjectUrl = null;
 let currentVideoMode = "direct"; // "direct" | "stream"
 let tracksRequestSeq = 0;
+let playerIdleTimer = null;
+let isHoveringPlayerControls = false;
 
-function showLogin() {
+function clearPlayerIdleTimer() {
+  if (playerIdleTimer) {
+    clearTimeout(playerIdleTimer);
+    playerIdleTimer = null;
+  }
+}
+
+function showPlayerControls() {
+  playerModal.classList.remove("controls-idle");
+  clearPlayerIdleTimer();
+  if (playerModal.classList.contains("hidden")) return;
+  if (videoPlayer.paused || isHoveringPlayerControls) return;
+  playerIdleTimer = setTimeout(() => {
+    if (!videoPlayer.paused && !isHoveringPlayerControls && !playerModal.classList.contains("hidden")) {
+      playerModal.classList.add("controls-idle");
+    }
+  }, 3000);
+}
+
+playerModal.addEventListener("mousemove", showPlayerControls);
+playerModal.addEventListener("mousedown", showPlayerControls);
+playerModal.addEventListener("touchstart", showPlayerControls, { passive: true });
+playerModal.addEventListener("keydown", showPlayerControls);
+
+const playerTopbarEl = playerModal.querySelector(".player-topbar");
+[playerTopbarEl, streamSeekBar].forEach((el) => {
+  if (!el) return;
+  el.addEventListener("mouseenter", () => {
+    isHoveringPlayerControls = true;
+    showPlayerControls();
+  });
+  el.addEventListener("mouseleave", () => {
+    isHoveringPlayerControls = false;
+    showPlayerControls();
+  });
+});
+
+async function fetchProfiles() {
+  try {
+    const resp = await fetch("/api/profiles", { credentials: "same-origin" });
+    if (!resp.ok) {
+      availableProfiles = [];
+      return [];
+    }
+    const data = await resp.json().catch(() => ({}));
+    availableProfiles = Array.isArray(data.profiles) ? data.profiles : [];
+    return availableProfiles;
+  } catch {
+    availableProfiles = [];
+    return [];
+  }
+}
+
+function showLoginFormPanel(prefillUsername = "") {
+  profilesPicker.classList.add("hidden");
+  loginCard.classList.remove("hidden");
+  loginError.classList.add("hidden");
+  profilesError.classList.add("hidden");
+  backToProfilesBtn.classList.toggle("hidden", availableProfiles.length === 0);
+
+  if (prefillUsername) {
+    loginUsernameInput.value = prefillUsername;
+    loginPasswordInput.value = "";
+    loginSubtitle.textContent = `Digite a senha para entrar como "${prefillUsername}".`;
+    loginSubtitle.classList.remove("hidden");
+    setTimeout(() => loginPasswordInput.focus(), 0);
+  } else {
+    loginSubtitle.textContent = "";
+    loginSubtitle.classList.add("hidden");
+    loginForm.reset();
+    setTimeout(() => loginUsernameInput.focus(), 0);
+  }
+}
+
+function renderProfilesPicker(profiles) {
+  profilesGrid.innerHTML = "";
+  profilesError.classList.add("hidden");
+
+  profiles.forEach((profile, index) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "profile-card";
+
+    const avatar = document.createElement("div");
+    avatar.className = `profile-avatar profile-color-${index % 6}`;
+    avatar.textContent = (profile.username || "?").charAt(0).toUpperCase();
+
+    const name = document.createElement("span");
+    name.className = "profile-name";
+    name.textContent = profile.username;
+
+    btn.appendChild(avatar);
+    btn.appendChild(name);
+
+    if (profile.has_session) {
+      const badge = document.createElement("span");
+      badge.className = "profile-session-badge";
+      badge.textContent = "Sessão ativa";
+      btn.appendChild(badge);
+    }
+
+    btn.addEventListener("click", async () => {
+      profilesError.classList.add("hidden");
+      if (!profile.has_session) {
+        showLoginFormPanel(profile.username);
+        return;
+      }
+      btn.disabled = true;
+      try {
+        const resp = await fetch("/api/profiles/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ username: profile.username }),
+        });
+        if (resp.ok) {
+          await loadCatalog();
+          return;
+        }
+        if (resp.status === 401) {
+          profile.has_session = false;
+          showLoginFormPanel(profile.username);
+          return;
+        }
+        const errData = await resp.json().catch(() => ({}));
+        profilesError.textContent = errData.error || "Não foi possível entrar neste perfil.";
+        profilesError.classList.remove("hidden");
+      } catch {
+        profilesError.textContent = "Não foi possível conectar ao servidor.";
+        profilesError.classList.remove("hidden");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    profilesGrid.appendChild(btn);
+  });
+
+  loginCard.classList.add("hidden");
+  profilesPicker.classList.remove("hidden");
+}
+
+function updateSwitchProfileVisibility() {
+  const show = !isAdminUser() && availableProfiles.length > 0;
+  switchProfileBtn.classList.toggle("hidden", !show);
+}
+
+async function showLogin(forceProfiles = false) {
+  stopConversionPolling();
   adminView.classList.add("hidden");
   detailView.classList.add("hidden");
   appView.classList.add("hidden");
   loginView.classList.remove("hidden");
   loginError.classList.add("hidden");
+  profilesError.classList.add("hidden");
   collectionTabsEl.innerHTML = "";
   catalogEl.innerHTML = "";
   currentUsername = "";
@@ -129,9 +301,17 @@ function showLogin() {
   currentCollections = [];
   activeCollectionName = "";
   selectedItem = null;
+  switchProfileBtn.classList.add("hidden");
   enrichBtn.classList.add("hidden");
   rescanBtn.classList.add("hidden");
   adminBtn.classList.add("hidden");
+
+  const profiles = await fetchProfiles();
+  if (profiles.length > 0 || forceProfiles) {
+    renderProfilesPicker(profiles);
+  } else {
+    showLoginFormPanel("");
+  }
 }
 
 function showApp(username, role) {
@@ -142,10 +322,209 @@ function showApp(username, role) {
   rescanBtn.classList.toggle("hidden", !admin);
   adminBtn.classList.toggle("hidden", !admin);
   enrichBtn.classList.toggle("hidden", !(admin && tmdbEnabled));
+  updateSwitchProfileVisibility();
   loginView.classList.add("hidden");
   detailView.classList.add("hidden");
   adminView.classList.add("hidden");
   appView.classList.remove("hidden");
+}
+
+function formatETA(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds || 0)));
+  if (!s) return "";
+  if (s >= 3600) {
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    return `~${h}h ${m}m restantes`;
+  }
+  if (s >= 60) {
+    const m = Math.floor(s / 60);
+    const sec = s % 60;
+    return `~${m}m ${sec}s restantes`;
+  }
+  return `~${s}s restantes`;
+}
+
+function formatProgressBadgeText(item) {
+  const p = item.conversion_progress;
+  if (!p) return "Convertendo...";
+  if (p.phase === "queued") return "Na fila";
+  if (p.phase === "subtitles") return "Legendas...";
+  if (p.phase === "validating") return "Validando...";
+  if (typeof p.percent === "number" && p.percent > 0) {
+    return `Conv. ${Math.round(p.percent)}%`;
+  }
+  return "Convertendo...";
+}
+
+function formatProgressDetailText(p) {
+  if (!p) return "Iniciando conversão...";
+  if (p.phase === "queued") return "Na fila (aguardando conversão anterior terminar)";
+  if (p.phase === "subtitles") return "Extraindo legendas embutidas...";
+  if (p.phase === "validating") return "Validando arquivo convertido...";
+  const parts = [];
+  if (typeof p.percent === "number") {
+    parts.push(`${p.percent.toFixed(1)}%`);
+  }
+  if (p.speed) {
+    parts.push(p.speed);
+  }
+  const eta = formatETA(p.eta_seconds);
+  if (eta) {
+    parts.push(eta);
+  }
+  return parts.join(" • ") || "Convertendo...";
+}
+
+function hasRunningConversions() {
+  for (const col of currentCollections) {
+    if (!Array.isArray(col.items)) continue;
+    if (col.items.some((it) => it.conversion_status === "running")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function stopConversionPolling() {
+  if (conversionPollTimer) {
+    clearInterval(conversionPollTimer);
+    conversionPollTimer = null;
+  }
+}
+
+async function pollConversionProgress() {
+  if (!isAdminUser() || !hasRunningConversions()) {
+    stopConversionPolling();
+    return;
+  }
+  try {
+    const resp = await fetch("/api/admin/media/progress", { credentials: "same-origin" });
+    if (resp.status === 401) {
+      stopConversionPolling();
+      showLogin();
+      return;
+    }
+    if (!resp.ok) return;
+    const data = await resp.json().catch(() => ({}));
+    const progMap = data.progress || {};
+
+    let finishedAny = false;
+    for (const col of currentCollections) {
+      if (!Array.isArray(col.items)) continue;
+      for (const it of col.items) {
+        if (it.conversion_status === "running") {
+          if (progMap[it.path]) {
+            it.conversion_progress = progMap[it.path];
+          } else {
+            finishedAny = true;
+          }
+        }
+      }
+    }
+
+    if (finishedAny) {
+      await loadCatalog();
+      if (selectedItem) {
+        const col = currentCollections.find((c) => c.name === selectedCollectionName);
+        if (col && Array.isArray(col.items)) {
+          const updated = col.items.find((it) => it.title === selectedItem.title || it.path === selectedItem.path);
+          if (updated) {
+            renderDetailContent(updated, selectedCollectionName);
+          }
+        }
+      }
+      return;
+    }
+
+    renderActiveCollection();
+    if (selectedItem && selectedItem.conversion_status === "running") {
+      updateDetailConversionUI(selectedItem);
+    }
+  } catch {
+    // Tenta novamente no próximo ciclo.
+  }
+}
+
+function ensureConversionPolling() {
+  if (!isAdminUser() || !hasRunningConversions()) {
+    stopConversionPolling();
+    return;
+  }
+  if (!conversionPollTimer) {
+    conversionPollTimer = setInterval(pollConversionProgress, 3000);
+  }
+}
+
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n <= 0) return "";
+  if (n >= 1024 * 1024 * 1024) {
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+  if (n >= 1024 * 1024) {
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.ceil(n / 1024)} KB`;
+}
+
+function updateDetailConversionUI(item) {
+  const admin = isAdminUser();
+  detailConvertStatus.classList.add("hidden");
+  detailConvertStatus.classList.remove("is-error", "is-ok");
+  detailConvertProgress.classList.add("hidden");
+  detailConvertProgressBar.style.width = "0%";
+  detailConvertProgressText.textContent = "";
+  convertMediaBtn.classList.add("hidden");
+  deleteBackupBtn.classList.add("hidden");
+  convertMediaBtn.disabled = false;
+  convertMediaBtn.textContent = "Converter para MP4";
+
+  if (!admin || !item) {
+    return;
+  }
+
+  if (item.conversion_status === "running") {
+    const p = item.conversion_progress;
+    convertMediaBtn.classList.remove("hidden");
+    convertMediaBtn.disabled = true;
+    convertMediaBtn.textContent = p && p.phase === "queued" ? "Na fila..." : "Convertendo...";
+    detailConvertStatus.textContent =
+      "Conversão em andamento em segundo plano. Você pode sair e voltar mais tarde para conferir.";
+    detailConvertStatus.classList.remove("hidden");
+    const pct = p && typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : 0;
+    detailConvertProgressBar.style.width = `${pct}%`;
+    detailConvertProgressText.textContent = formatProgressDetailText(p);
+    detailConvertProgress.classList.remove("hidden");
+    return;
+  }
+
+  if (item.backup_path) {
+    const sizeText = formatBytes(item.backup_size);
+    deleteBackupBtn.textContent = sizeText ? `Apagar original (${sizeText})` : "Apagar original";
+    deleteBackupBtn.classList.remove("hidden");
+    detailConvertStatus.textContent =
+      "Vídeo convertido para MP4 (H.264/AAC). O arquivo original está salvo em backup.";
+    detailConvertStatus.classList.add("is-ok");
+    detailConvertStatus.classList.remove("hidden");
+    return;
+  }
+
+  if (item.conversion_status === "failed") {
+    convertMediaBtn.classList.remove("hidden");
+    convertMediaBtn.textContent = "Tentar converter novamente";
+    detailConvertStatus.textContent = `Falha na conversão anterior: ${item.conversion_error || "erro desconhecido"}`;
+    detailConvertStatus.classList.add("is-error");
+    detailConvertStatus.classList.remove("hidden");
+    return;
+  }
+
+  if (item.incompatible) {
+    convertMediaBtn.classList.remove("hidden");
+    const codecInfo = item.video_codec ? ` (${item.video_codec.toUpperCase()})` : "";
+    detailConvertStatus.textContent = `Este vídeo pode não reproduzir diretamente no navegador${codecInfo}.`;
+    detailConvertStatus.classList.remove("hidden");
+  }
 }
 
 function renderDetailContent(item, collectionName) {
@@ -177,6 +556,7 @@ function renderDetailContent(item, collectionName) {
   }
 
   searchMetaBtn.classList.toggle("hidden", !(tmdbEnabled && isAdminUser()));
+  updateDetailConversionUI(item);
 
   const bgImage = item.backdrop || item.cover || "";
   if (bgImage) {
@@ -715,8 +1095,14 @@ function switchAudioTrack(selectedValue) {
 
 videoPlayer.addEventListener("loadedmetadata", updateStreamSeekBarVisibility);
 videoPlayer.addEventListener("durationchange", updateStreamSeekBarVisibility);
-videoPlayer.addEventListener("play", syncPlayerControlState);
-videoPlayer.addEventListener("pause", syncPlayerControlState);
+videoPlayer.addEventListener("play", () => {
+  syncPlayerControlState();
+  showPlayerControls();
+});
+videoPlayer.addEventListener("pause", () => {
+  syncPlayerControlState();
+  showPlayerControls();
+});
 videoPlayer.addEventListener("volumechange", syncPlayerControlState);
 
 videoPlayer.addEventListener("click", () => {
@@ -807,12 +1193,16 @@ function openPlayer(item) {
     // Autoplay pode ser bloqueado pelo navegador até interação adicional.
   });
   requestVideoFullscreen();
+  showPlayerControls();
   loadTracksForItem(item, seq);
 }
 
 function closePlayer() {
   tracksRequestSeq += 1;
   currentPlayerItem = null;
+  clearPlayerIdleTimer();
+  isHoveringPlayerControls = false;
+  playerModal.classList.remove("controls-idle");
   if (document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => {});
   } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
@@ -882,7 +1272,28 @@ async function runTMDBSearch(query, year, clean) {
       const info = document.createElement("div");
       info.className = "tmdb-result-info";
 
-      const title = document.createElement("div");
+      if (isAdminUser()) {
+    let badgeText = "";
+    let badgeClass = "";
+    if (item.conversion_status === "running") {
+      badgeText = formatProgressBadgeText(item);
+      badgeClass = "is-running";
+    } else if (item.backup_path) {
+      badgeText = "Original salvo";
+      badgeClass = "is-backup";
+    } else if (item.incompatible) {
+      badgeText = "Incompatível";
+      badgeClass = "is-incompatible";
+    }
+    if (badgeText) {
+      const badge = document.createElement("span");
+      badge.className = `card-status-badge ${badgeClass}`;
+      badge.textContent = badgeText;
+      poster.appendChild(badge);
+    }
+  }
+
+  const title = document.createElement("div");
       title.className = "tmdb-result-title";
       title.textContent = res.year ? `${res.title} (${res.year})` : res.title;
       info.appendChild(title);
@@ -995,6 +1406,76 @@ playBtn.addEventListener("click", () => {
     openPlayer(selectedItem);
   }
 });
+
+convertMediaBtn.addEventListener("click", async () => {
+  if (!selectedItem || !isAdminUser()) return;
+  const item = selectedItem;
+  convertMediaBtn.disabled = true;
+  convertMediaBtn.textContent = "Iniciando...";
+  try {
+    const resp = await fetch("/api/admin/media/convert", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ path: item.path }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      detailConvertStatus.textContent = data.error || "Não foi possível iniciar a conversão.";
+      detailConvertStatus.classList.add("is-error");
+      detailConvertStatus.classList.remove("hidden");
+      convertMediaBtn.disabled = false;
+      convertMediaBtn.textContent = "Converter para MP4";
+      return;
+    }
+    item.conversion_status = "running";
+    item.conversion_error = "";
+    item.conversion_progress = { phase: "queued", percent: 0 };
+    updateDetailConversionUI(item);
+    renderActiveCollection();
+    ensureConversionPolling();
+  } catch {
+    detailConvertStatus.textContent = "Erro de conexão ao iniciar conversão.";
+    detailConvertStatus.classList.add("is-error");
+    detailConvertStatus.classList.remove("hidden");
+    convertMediaBtn.disabled = false;
+    convertMediaBtn.textContent = "Converter para MP4";
+  }
+});
+
+deleteBackupBtn.addEventListener("click", async () => {
+  if (!selectedItem || !isAdminUser()) return;
+  const item = selectedItem;
+  const sizeText = formatBytes(item.backup_size);
+  const label = sizeText ? ` (${sizeText})` : "";
+  if (!confirm(`Apagar permanentemente o arquivo original em backup${label}?`)) {
+    return;
+  }
+  deleteBackupBtn.disabled = true;
+  try {
+    const resp = await fetch("/api/admin/media/backup", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ path: item.path }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      detailConvertStatus.textContent = data.error || "Erro ao apagar arquivo original.";
+      detailConvertStatus.classList.add("is-error");
+      detailConvertStatus.classList.remove("hidden");
+      return;
+    }
+    item.backup_path = "";
+    item.backup_size = 0;
+    item.conversion_status = "";
+    item.conversion_error = "";
+    updateDetailConversionUI(item);
+    renderActiveCollection();
+  } finally {
+    deleteBackupBtn.disabled = false;
+  }
+});
 closePlayerBtn.addEventListener("click", closePlayer);
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
@@ -1035,6 +1516,27 @@ function createCard(item, collectionName) {
     fallback.className = "card-fallback";
     fallback.textContent = item.title;
     poster.appendChild(fallback);
+  }
+
+  if (isAdminUser()) {
+    let badgeText = "";
+    let badgeClass = "";
+    if (item.conversion_status === "running") {
+      badgeText = formatProgressBadgeText(item);
+      badgeClass = "is-running";
+    } else if (item.backup_path) {
+      badgeText = "Original salvo";
+      badgeClass = "is-backup";
+    } else if (item.incompatible) {
+      badgeText = "Incompatível";
+      badgeClass = "is-incompatible";
+    }
+    if (badgeText) {
+      const badge = document.createElement("span");
+      badge.className = `card-status-badge ${badgeClass}`;
+      badge.textContent = badgeText;
+      poster.appendChild(badge);
+    }
   }
 
   const title = document.createElement("div");
@@ -1123,6 +1625,7 @@ function renderCatalog(data) {
 
   renderTabs();
   renderActiveCollection();
+  ensureConversionPolling();
 }
 
 async function loadCatalog() {
@@ -1138,12 +1641,29 @@ async function loadCatalog() {
     const data = await response.json();
     showApp(data.username, data.role);
     renderCatalog(data);
+    if (!isAdminUser()) {
+      fetchProfiles().then(updateSwitchProfileVisibility);
+    }
   } catch (err) {
-    showLogin();
+    await showLogin();
+    showLoginFormPanel("");
     loginError.textContent = err.message || "Erro ao conectar ao servidor.";
     loginError.classList.remove("hidden");
   }
 }
+
+showLoginFormBtn.addEventListener("click", () => {
+  showLoginFormPanel("");
+});
+
+backToProfilesBtn.addEventListener("click", () => {
+  renderProfilesPicker(availableProfiles);
+});
+
+switchProfileBtn.addEventListener("click", () => {
+  closePlayer();
+  showLogin(true);
+});
 
 loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1264,6 +1784,17 @@ function renderCollectionCheckboxes(selectedCols) {
   }
 }
 
+function syncUserFormProfileToggle() {
+  const isAdminRole = userFormRole.value === "admin";
+  if (isAdminRole) {
+    userFormShowInProfiles.checked = false;
+  }
+  userFormShowInProfiles.disabled = isAdminRole;
+  userFormProfileHint.classList.toggle("hidden", !isAdminRole);
+}
+
+userFormRole.addEventListener("change", syncUserFormProfileToggle);
+
 function openUserForm(user) {
   if (user) {
     editingUsername = user.username;
@@ -1273,6 +1804,7 @@ function openUserForm(user) {
     userFormPassword.required = false;
     userFormPassword.placeholder = "Deixe em branco para manter";
     userFormRole.value = user.role === "admin" ? "admin" : "viewer";
+    userFormShowInProfiles.checked = user.role !== "admin" && Boolean(user.show_in_profiles);
     renderCollectionCheckboxes(user.collections);
   } else {
     editingUsername = null;
@@ -1282,8 +1814,10 @@ function openUserForm(user) {
     userFormPassword.required = true;
     userFormPassword.placeholder = "Senha";
     userFormRole.value = "viewer";
+    userFormShowInProfiles.checked = false;
     renderCollectionCheckboxes([]);
   }
+  syncUserFormProfileToggle();
   userForm.classList.remove("hidden");
 }
 
@@ -1313,6 +1847,13 @@ function renderAdminUsers() {
     roleBadge.className = `role-badge role-${u.role === "admin" ? "admin" : "viewer"}`;
     roleBadge.textContent = u.role === "admin" ? "admin" : "viewer";
     top.appendChild(roleBadge);
+
+    if (u.role !== "admin" && u.show_in_profiles) {
+      const profileBadge = document.createElement("span");
+      profileBadge.className = "role-badge role-profile";
+      profileBadge.textContent = "perfil";
+      top.appendChild(profileBadge);
+    }
     info.appendChild(top);
 
     const cols = document.createElement("div");
@@ -1623,6 +2164,7 @@ userForm.addEventListener("submit", async (event) => {
   const username = userFormUsername.value.trim();
   const password = userFormPassword.value;
   const role = userFormRole.value;
+  const show_in_profiles = role !== "admin" && userFormShowInProfiles.checked;
   const collections = Array.from(
     userFormCollections.querySelectorAll("input[type=checkbox]:checked")
   ).map((el) => el.value);
@@ -1637,7 +2179,7 @@ userForm.addEventListener("submit", async (event) => {
     method,
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ username, password, role, collections }),
+    body: JSON.stringify({ username, password, role, show_in_profiles, collections }),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {

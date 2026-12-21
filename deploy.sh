@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 RESCAN_FLAG=""
-REMOTE_INSTALL_DIR="${REMOTE_INSTALL_DIR:-}"
+REMOTE_INSTALL_DIR="${REMOTE_INSTALL_DIR:-${AT_VIDEO_LOCATION:-}}"
 SERVER_USER="${SERVER_USER:-}"
 DO_BUILD=1
 
@@ -24,6 +24,7 @@ Variáveis de ambiente:
   IP_TAILSCALE_LOCAL_SERVER  (obrigatória) IP ou hostname do servidor via Tailscale
   SERVER_USER                (opcional) usuário SSH (padrão: usuário atual ou SSH config)
   REMOTE_INSTALL_DIR         (opcional) diretório da instalação no servidor
+  AT_VIDEO_LOCATION          (opcional) alternativa para o diretório da instalação no servidor
 EOF
       exit 0
       ;;

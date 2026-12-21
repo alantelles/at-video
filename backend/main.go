@@ -59,6 +59,7 @@ type Config struct {
 	FrontendRoot          string             `json:"frontend_root"`
 	CatalogCache          string             `json:"catalog_cache"`
 	MetadataDir           string             `json:"metadata_dir"`
+	BackupDir             string             `json:"backup_dir,omitempty"`
 	TMDBToken             string             `json:"tmdb_token"`
 	Port                  string             `json:"port"`
 	SecureCookie          bool               `json:"secure_cookie"`
@@ -68,10 +69,11 @@ type Config struct {
 }
 
 type User struct {
-	Username    string   `json:"username"`
-	Password    string   `json:"password"`
-	Role        string   `json:"role"`
-	Collections []string `json:"collections"`
+	Username       string   `json:"username"`
+	Password       string   `json:"password"`
+	Role           string   `json:"role"`
+	ShowInProfiles bool     `json:"show_in_profiles,omitempty"`
+	Collections    []string `json:"collections"`
 }
 
 func normalizeRole(role string) string {
@@ -86,15 +88,22 @@ func isAdmin(user User) bool {
 }
 
 type VideoItem struct {
-	Title       string  `json:"title"`
-	Path        string  `json:"path"`
-	Cover       string  `json:"cover,omitempty"`
-	TMDBID      int     `json:"tmdb_id,omitempty"`
-	Year        string  `json:"year,omitempty"`
-	Overview    string  `json:"overview,omitempty"`
-	Rating      float64 `json:"rating,omitempty"`
-	Backdrop    string  `json:"backdrop,omitempty"`
-	MetaChecked bool    `json:"meta_checked,omitempty"`
+	Title            string  `json:"title"`
+	Path             string  `json:"path"`
+	Cover            string  `json:"cover,omitempty"`
+	TMDBID           int     `json:"tmdb_id,omitempty"`
+	Year             string  `json:"year,omitempty"`
+	Overview         string  `json:"overview,omitempty"`
+	Rating           float64 `json:"rating,omitempty"`
+	Backdrop         string  `json:"backdrop,omitempty"`
+	MetaChecked      bool    `json:"meta_checked,omitempty"`
+	VideoCodec       string  `json:"video_codec,omitempty"`
+	Incompatible     bool    `json:"incompatible,omitempty"`
+	ConversionStatus string  `json:"conversion_status,omitempty"` // "", "running", "done", "failed"
+	ConversionError  string  `json:"conversion_error,omitempty"`
+	BackupPath         string              `json:"backup_path,omitempty"`
+	BackupSize         int64               `json:"backup_size,omitempty"`
+	ConversionProgress *ConversionProgress `json:"conversion_progress,omitempty"`
 }
 
 type Collection struct {
@@ -131,14 +140,18 @@ type Server struct {
 	collections     map[string]string // nome -> caminho absoluto
 	collectionOrder []string
 
-	sessionsMu sync.RWMutex
-	sessions   map[string]User
+	sessionsMu   sync.RWMutex
+	sessionsPath string
+	sessions     map[string]SessionEntry
 
 	catalogMu sync.RWMutex
 	catalog   CatalogCacheFile
 
-	rescanMu sync.Mutex
-	metaMu   sync.Mutex
+	rescanMu        sync.Mutex
+	metaMu          sync.Mutex
+	convertMu       sync.Mutex
+	convertProgMu   sync.RWMutex
+	convertProgress map[string]ConversionProgress
 }
 
 func resolvePath(baseDir, p string) (string, error) {
@@ -220,6 +233,9 @@ func loadConfig(configPath string) (Config, string, string, string, map[string]s
 
 	for i := range cfg.Users {
 		cfg.Users[i].Role = normalizeRole(cfg.Users[i].Role)
+		if isAdmin(cfg.Users[i]) {
+			cfg.Users[i].ShowInProfiles = false
+		}
 	}
 
 	return cfg, frontendRoot, cachePath, metadataDir, collections, order, nil
@@ -242,7 +258,8 @@ func newServer(cfg Config, frontendRoot, cachePath string, collections map[strin
 		tmdb:            newTMDBClient(cfg.TMDBToken),
 		collections:     collections,
 		collectionOrder: order,
-		sessions:        make(map[string]User),
+		sessionsPath:    filepath.Join(filepath.Dir(cachePath), "sessions.json"),
+		sessions:        make(map[string]SessionEntry),
 		catalog: CatalogCacheFile{
 			Collections: make(map[string][]VideoItem),
 		},
@@ -290,12 +307,12 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	s.rescanMu.Lock()
 	defer s.rescanMu.Unlock()
 
-	// Preserva metadados já obtidos (TMDB) por caminho do arquivo
+	// Preserva metadados já obtidos (TMDB) e estado de conversão/compatibilidade por caminho do arquivo
 	prevByPath := make(map[string]VideoItem)
 	s.catalogMu.RLock()
 	for _, items := range s.catalog.Collections {
 		for _, it := range items {
-			if it.TMDBID != 0 || it.MetaChecked {
+			if it.TMDBID != 0 || it.MetaChecked || it.VideoCodec != "" || it.Incompatible || it.BackupPath != "" || it.ConversionStatus != "" {
 				prevByPath[it.Path] = it
 			}
 		}
@@ -311,14 +328,19 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	s.cfgMu.RUnlock()
 
 	newCols := make(map[string][]VideoItem, len(colOrder))
+	totalVideos := 0
+	totalProbed := 0
+	totalIncompatible := 0
 	for _, name := range colOrder {
 		root := colRoots[name]
 		items, err := scanCollectionDir(name, root)
 		if err != nil {
-			log.Printf("erro ao escanear coleção %q (%s): %v", name, root, err)
+			log.Printf("[rescan] erro ao escanear coleção %q (%s): %v", name, root, err)
 			newCols[name] = []VideoItem{}
 			continue
 		}
+		colProbed := 0
+		colIncompatible := 0
 		for i := range items {
 			if prev, ok := prevByPath[items[i].Path]; ok {
 				items[i].TMDBID = prev.TMDBID
@@ -333,10 +355,28 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 				if strings.HasPrefix(prev.Cover, "/metadata/") {
 					items[i].Cover = prev.Cover
 				}
+				items[i].VideoCodec = prev.VideoCodec
+				items[i].Incompatible = prev.Incompatible
+				items[i].ConversionStatus = prev.ConversionStatus
+				items[i].ConversionError = prev.ConversionError
+				items[i].BackupPath = prev.BackupPath
+				items[i].BackupSize = prev.BackupSize
+			}
+			if items[i].VideoCodec == "" {
+				s.probeCompatibilityForItem(&items[i])
+				colProbed++
+			}
+			if items[i].Incompatible {
+				colIncompatible++
 			}
 		}
+		totalVideos += len(items)
+		totalProbed += colProbed
+		totalIncompatible += colIncompatible
+		log.Printf("[rescan] coleção %q: %d vídeo(s), %d analisado(s) com ffprobe, %d incompatível(is)", name, len(items), colProbed, colIncompatible)
 		newCols[name] = items
 	}
+	log.Printf("[rescan] concluído: %d vídeo(s), %d analisado(s), %d incompatível(is)", totalVideos, totalProbed, totalIncompatible)
 
 	cache := CatalogCacheFile{
 		UpdatedAt:   time.Now().UTC(),
@@ -394,10 +434,23 @@ func (s *Server) getSessionUser(r *http.Request) (User, string, bool) {
 		return User{}, "", false
 	}
 
+	now := time.Now().UTC()
 	s.sessionsMu.RLock()
-	user, ok := s.sessions[cookie.Value]
+	entry, ok := s.sessions[cookie.Value]
 	s.sessionsMu.RUnlock()
-	return user, cookie.Value, ok
+	if !ok {
+		return User{}, "", false
+	}
+	if !entry.ExpiresAt.After(now) {
+		s.sessionsMu.Lock()
+		if cur, exists := s.sessions[cookie.Value]; exists && !cur.ExpiresAt.After(now) {
+			delete(s.sessions, cookie.Value)
+			s.saveSessionsLocked()
+		}
+		s.sessionsMu.Unlock()
+		return User{}, "", false
+	}
+	return entry.User, cookie.Value, true
 }
 
 func userHasCollection(user User, collection string) bool {
@@ -455,18 +508,21 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	expiresAt := time.Now().UTC().Add(sessionTTL)
 	s.sessionsMu.Lock()
-	s.sessions[token] = matched
+	s.sessions[token] = SessionEntry{
+		User:      matched,
+		ExpiresAt: expiresAt,
+	}
+	s.saveSessionsLocked()
 	s.sessionsMu.Unlock()
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   s.isHTTPS(r),
-	})
+	s.setSessionCookie(w, r, token, expiresAt)
+
+	if !isAdmin(matched) {
+		tokens := append(readProfileTokens(r), token)
+		s.writeProfileTokens(w, r, tokens)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]string{
 		"username": matched.Username,
@@ -483,19 +539,22 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if _, token, ok := s.getSessionUser(r); ok {
 		s.sessionsMu.Lock()
 		delete(s.sessions, token)
+		s.saveSessionsLocked()
 		s.sessionsMu.Unlock()
+
+		existing := readProfileTokens(r)
+		if len(existing) > 0 {
+			filtered := make([]string, 0, len(existing))
+			for _, t := range existing {
+				if t != token {
+					filtered = append(filtered, t)
+				}
+			}
+			s.writeProfileTokens(w, r, filtered)
+		}
 	}
 
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookieName,
-		Value:    "",
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   s.isHTTPS(r),
-		MaxAge:   -1,
-		Expires:  time.Unix(0, 0),
-	})
+	s.clearSessionCookie(w, r)
 
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
@@ -677,6 +736,24 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		cached := s.catalog.Collections[colName]
 		items := make([]VideoItem, len(cached))
 		copy(items, cached)
+		if !isAdmin(user) {
+			for i := range items {
+				items[i].BackupPath = ""
+				items[i].BackupSize = 0
+				items[i].ConversionError = ""
+				items[i].ConversionStatus = ""
+				items[i].ConversionProgress = nil
+			}
+		} else {
+			for i := range items {
+				if p, ok := s.getConversionProgress(items[i].Path); ok {
+					pCopy := p
+					items[i].ConversionProgress = &pCopy
+				} else {
+					items[i].ConversionProgress = nil
+				}
+			}
+		}
 		collections = append(collections, Collection{
 			Name:  colName,
 			Items: items,
@@ -709,6 +786,7 @@ func (s *Server) handleRescan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	log.Printf("[rescan] iniciado por %q", user.Username)
 	cache, err := s.rescanAll()
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Falha ao atualizar catálogo"})
@@ -854,6 +932,8 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/login", s.handleLogin)
 	mux.HandleFunc("/api/logout", s.handleLogout)
+	mux.HandleFunc("/api/profiles", s.handleProfiles)
+	mux.HandleFunc("/api/profiles/select", s.handleProfileSelect)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/rescan", s.handleRescan)
 	mux.HandleFunc("/api/admin/users", s.handleAdminUsers)
@@ -861,6 +941,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/admin/collections", s.handleAdminCollections)
 	mux.HandleFunc("/api/admin/collections/", s.handleAdminCollectionByName)
 	mux.HandleFunc("/api/admin/settings", s.handleAdminSettings)
+	mux.HandleFunc("/api/admin/media/convert", s.handleAdminMediaConvert)
+	mux.HandleFunc("/api/admin/media/progress", s.handleAdminMediaProgress)
+	mux.HandleFunc("/api/admin/media/backup", s.handleAdminMediaBackupDelete)
 	mux.HandleFunc("/api/metadata/enrich", s.handleMetadataEnrich)
 	mux.HandleFunc("/api/metadata/search", s.handleMetadataSearch)
 	mux.HandleFunc("/api/metadata/select", s.handleMetadataSelect)
@@ -920,6 +1003,7 @@ func main() {
 	if *doExtractSubs {
 		if !*doRescan {
 			srv.initCatalog()
+	srv.loadSessions()
 		}
 		checked, extracted, skipped, failed := srv.extractAllSubtitles(strings.TrimSpace(*subCollection))
 		log.Printf("Extração de legendas concluída: %d vídeo(s), %d extraída(s), %d já em cache, %d erro(s).", checked, extracted, skipped, failed)
@@ -927,6 +1011,7 @@ func main() {
 	}
 
 	srv.initCatalog()
+	srv.loadSessions()
 
 	addr := ":" + cfg.Port
 	log.Printf("AT Video iniciado em http://localhost%s", addr)

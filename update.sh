@@ -44,8 +44,35 @@ if ! command -v ffprobe >/dev/null 2>&1; then
 fi
 if [ "${#MISSING_MEDIA_TOOLS[@]}" -gt 0 ]; then
   echo "Aviso: ferramentas de mídia não encontradas no PATH: ${MISSING_MEDIA_TOOLS[*]}"
-  echo "  Sem ffmpeg/ffprobe, a seleção de faixas de áudio e legendas embutidas não funcionará."
-  echo "  Para instalar (Debian/Ubuntu): sudo apt update && sudo apt install -y ffmpeg"
+  echo "  Sem ffmpeg/ffprobe, a seleção de faixas de áudio, conversão e legendas embutidas não funcionarão."
+  read -r -p "Deseja instalar o pacote ffmpeg (inclui ffprobe) agora? [s/N]: " INSTALL_FFMPEG
+  if [[ "$INSTALL_FFMPEG" =~ ^[sSyY]$ ]]; then
+    SUDO=""
+    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+      SUDO="sudo"
+    fi
+    if command -v apt-get >/dev/null 2>&1; then
+      $SUDO apt-get update && $SUDO apt-get install -y --no-install-recommends ffmpeg
+    elif command -v dnf >/dev/null 2>&1; then
+      $SUDO dnf install -y ffmpeg
+    elif command -v yum >/dev/null 2>&1; then
+      $SUDO yum install -y ffmpeg
+    elif command -v pacman >/dev/null 2>&1; then
+      $SUDO pacman -Sy --noconfirm ffmpeg
+    elif command -v apk >/dev/null 2>&1; then
+      $SUDO apk add --no-cache ffmpeg
+    else
+      echo "Erro: gerenciador de pacotes não reconhecido. Instale 'ffmpeg' manualmente."
+    fi
+
+    if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+      echo "OK: ffmpeg e ffprobe instalados ($(ffmpeg -version 2>/dev/null | head -n 1))."
+    else
+      echo "Aviso: ffmpeg/ffprobe ainda não encontrados após a tentativa de instalação."
+    fi
+  else
+    echo "  Instalação ignorada. Para instalar depois (Debian/Ubuntu): sudo apt update && sudo apt install -y ffmpeg"
+  fi
   echo
 else
   echo "OK: ffmpeg e ffprobe encontrados ($(ffmpeg -version 2>/dev/null | head -n 1))."
@@ -55,6 +82,10 @@ fi
 DEFAULT_DIR="$SCRIPT_DIR"
 if [ -d "/opt/at-video/backend" ] && [ -f "/opt/at-video/backend/config.json" ]; then
   DEFAULT_DIR="/opt/at-video"
+fi
+
+if [ -z "$INSTALL_DIR" ] && [ -n "${AT_VIDEO_LOCATION:-}" ]; then
+  INSTALL_DIR="$AT_VIDEO_LOCATION"
 fi
 
 if [ -z "$INSTALL_DIR" ]; then
@@ -217,11 +248,16 @@ if missing_role_users:
         )
 
 if changed:
+    orig_stat = os.stat(config_path)
     tmp_path = config_path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    os.chmod(tmp_path, 0o600)
+    os.chmod(tmp_path, orig_stat.st_mode & 0o777)
+    try:
+        os.chown(tmp_path, orig_stat.st_uid, orig_stat.st_gid)
+    except PermissionError:
+        pass
     os.replace(tmp_path, config_path)
     print("config.json atualizado com sucesso.")
 else:

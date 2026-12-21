@@ -7,10 +7,19 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Tela de Login -->
+  <!-- Tela de Login / Seleção de Perfil -->
   <main id="login-view" class="login-container hidden">
-    <div class="login-card">
+    <section id="profiles-picker" class="profiles-section hidden" aria-label="Selecionar perfil">
       <h1 class="brand login-brand">AT VIDEO</h1>
+      <h2 class="profiles-title">Quem está assistindo?</h2>
+      <div id="profiles-grid" class="profiles-grid"></div>
+      <p id="profiles-error" class="error-msg hidden"></p>
+      <button id="show-login-form-btn" type="button" class="btn-secondary profiles-alt-btn">Entrar com usuário e senha</button>
+    </section>
+
+    <div id="login-card" class="login-card">
+      <h1 class="brand login-brand">AT VIDEO</h1>
+      <p id="login-subtitle" class="login-subtitle hidden"></p>
       <form id="login-form">
         <label for="username">Usuário</label>
         <input id="username" name="username" type="text" autocomplete="username" required>
@@ -20,6 +29,7 @@
 
         <p id="login-error" class="error-msg hidden"></p>
         <button type="submit" class="btn-primary">Entrar</button>
+        <button id="back-to-profiles-btn" type="button" class="btn-secondary login-back-btn hidden">&larr; Escolher perfil</button>
       </form>
     </div>
   </main>
@@ -32,6 +42,7 @@
       </div>
       <div class="header-right">
         <span id="current-user" class="user-badge"></span>
+        <button id="switch-profile-btn" class="btn-secondary hidden" type="button" title="Voltar para seleção de perfis sem encerrar sua sessão">Trocar perfil</button>
         <button id="enrich-btn" class="btn-secondary hidden" type="button" title="Buscar sinopses e capas faltantes no TMDB">Buscar dados</button>
         <button id="rescan-btn" class="btn-secondary hidden" type="button" title="Reescanear coleções no disco">Atualizar</button>
         <button id="admin-btn" class="btn-secondary hidden" type="button" title="Gerenciar perfil e usuários">Admin</button>
@@ -63,7 +74,16 @@
           <p id="detail-overview" class="detail-overview hidden"></p>
           <div class="detail-actions">
             <button id="play-btn" class="btn-play" type="button">&#9654; Assistir</button>
+            <button id="convert-media-btn" class="btn-secondary hidden" type="button">Converter para MP4</button>
+            <button id="delete-backup-btn" class="btn-secondary btn-danger hidden" type="button">Apagar original</button>
             <button id="search-meta-btn" class="btn-secondary hidden" type="button">Buscar no TMDB</button>
+          </div>
+          <p id="detail-convert-status" class="detail-convert-status hidden"></p>
+          <div id="detail-convert-progress" class="detail-convert-progress hidden">
+            <div class="detail-convert-progress-track">
+              <div id="detail-convert-progress-bar" class="detail-convert-progress-bar"></div>
+            </div>
+            <span id="detail-convert-progress-text" class="detail-convert-progress-text"></span>
           </div>
           <div id="tmdb-search-panel" class="tmdb-panel hidden">
             <form id="tmdb-search-form" class="tmdb-search-form">
@@ -125,6 +145,12 @@
               <option value="viewer">viewer (apenas assistir)</option>
               <option value="admin">admin (controle total)</option>
             </select>
+
+            <label class="admin-checkbox admin-profile-toggle">
+              <input id="user-form-show-in-profiles" type="checkbox">
+              <span>Exibir na lista de perfis (estilo Netflix)</span>
+            </label>
+            <p id="user-form-profile-hint" class="admin-hint hidden">Perfis admin nunca aparecem como opção selecionável.</p>
 
             <fieldset class="admin-fieldset">
               <legend>Coleções permitidas</legend>

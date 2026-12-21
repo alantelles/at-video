@@ -11,9 +11,10 @@ import (
 )
 
 type PublicUser struct {
-	Username    string   `json:"username"`
-	Role        string   `json:"role"`
-	Collections []string `json:"collections"`
+	Username       string   `json:"username"`
+	Role           string   `json:"role"`
+	ShowInProfiles bool     `json:"show_in_profiles"`
+	Collections    []string `json:"collections"`
 }
 
 type AdminUsersResponse struct {
@@ -23,10 +24,11 @@ type AdminUsersResponse struct {
 }
 
 type AdminUserPayload struct {
-	Username    string   `json:"username"`
-	Password    string   `json:"password"`
-	Role        string   `json:"role"`
-	Collections []string `json:"collections"`
+	Username       string   `json:"username"`
+	Password       string   `json:"password"`
+	Role           string   `json:"role"`
+	ShowInProfiles *bool    `json:"show_in_profiles,omitempty"`
+	Collections    []string `json:"collections"`
 }
 
 func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) (User, bool) {
@@ -85,18 +87,28 @@ func (s *Server) filterValidCollectionsLocked(cols []string) []string {
 func (s *Server) syncSessionsForUser(oldUsername string, updated *User) {
 	s.sessionsMu.Lock()
 	defer s.sessionsMu.Unlock()
-	for token, sessUser := range s.sessions {
-		if sessUser.Username != oldUsername {
+	changed := false
+	for token, entry := range s.sessions {
+		if entry.User.Username != oldUsername {
 			continue
 		}
 		if updated == nil {
 			delete(s.sessions, token)
+			changed = true
 			continue
 		}
 		copyUser := *updated
 		copyUser.Role = normalizeRole(copyUser.Role)
+		if isAdmin(copyUser) {
+			copyUser.ShowInProfiles = false
+		}
 		copyUser.Collections = append([]string(nil), updated.Collections...)
-		s.sessions[token] = copyUser
+		entry.User = copyUser
+		s.sessions[token] = entry
+		changed = true
+	}
+	if changed {
+		s.saveSessionsLocked()
 	}
 }
 
@@ -115,10 +127,13 @@ func toPublicUser(u User) PublicUser {
 	if cols == nil {
 		cols = []string{}
 	}
+	role := normalizeRole(u.Role)
+	showInProfiles := u.ShowInProfiles && role != "admin"
 	return PublicUser{
-		Username:    u.Username,
-		Role:        normalizeRole(u.Role),
-		Collections: cols,
+		Username:       u.Username,
+		Role:           role,
+		ShowInProfiles: showInProfiles,
+		Collections:    cols,
 	}
 }
 
@@ -164,14 +179,19 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		role := normalizeRole(req.Role)
+		showInProfiles := false
+		if req.ShowInProfiles != nil && role != "admin" {
+			showInProfiles = *req.ShowInProfiles
+		}
 
 		s.cfgMu.Lock()
 		cols := s.filterValidCollectionsLocked(req.Collections)
 		newUser := User{
-			Username:    username,
-			Password:    req.Password,
-			Role:        role,
-			Collections: cols,
+			Username:       username,
+			Password:       req.Password,
+			Role:           role,
+			ShowInProfiles: showInProfiles,
+			Collections:    cols,
 		}
 		for _, u := range s.cfg.Users {
 			if u.Username == username {
@@ -259,6 +279,12 @@ func (s *Server) handleAdminUserByName(w http.ResponseWriter, r *http.Request) {
 			updated.Role = normalizeRole(req.Role)
 		} else {
 			updated.Role = normalizeRole(updated.Role)
+		}
+		if req.ShowInProfiles != nil {
+			updated.ShowInProfiles = *req.ShowInProfiles
+		}
+		if isAdmin(updated) {
+			updated.ShowInProfiles = false
 		}
 		if req.Collections != nil {
 			updated.Collections = s.filterValidCollectionsLocked(req.Collections)
