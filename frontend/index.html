@@ -159,6 +159,20 @@
             </div>
           </form>
         </section>
+
+        <section class="admin-card admin-card-full">
+          <h2>Reprodução</h2>
+          <p class="admin-hint">Controle o comportamento do servidor ao reproduzir vídeos com codecs não compatíveis diretamente com o navegador.</p>
+          <form id="settings-form" class="admin-form">
+            <label class="admin-checkbox">
+              <input id="disable-video-transcode-checkbox" type="checkbox">
+              <span>Desabilitar transcode de vídeo em tempo real (evita alto uso de CPU)</span>
+            </label>
+            <div class="admin-form-actions">
+              <button type="submit" class="btn-primary">Salvar configurações</button>
+            </div>
+          </form>
+        </section>
       </div>
     </div>
   </section>
@@ -167,13 +181,28 @@
   <div id="player-modal" class="player-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="player-title">
     <div class="player-topbar">
       <h2 id="player-title" class="player-title"></h2>
-      <button id="close-player" class="btn-close" type="button" aria-label="Fechar player">&times;</button>
+      <div class="player-controls">
+        <label id="audio-track-wrap" class="player-select-wrap hidden">
+          <span>Áudio</span>
+          <select id="audio-track-select" aria-label="Selecionar faixa de áudio"></select>
+        </label>
+        <label id="subtitle-track-wrap" class="player-select-wrap hidden">
+          <span>Legenda</span>
+          <select id="subtitle-track-select" aria-label="Selecionar legenda"></select>
+        </label>
+        <button id="close-player" class="btn-close" type="button" aria-label="Fechar player">&times;</button>
+      </div>
     </div>
     <div class="player-wrapper">
       <video id="video-player" controls preload="metadata" playsinline></video>
-      <p id="player-error" class="error-msg hidden">
-        Não foi possível reproduzir este vídeo no navegador. Verifique se o codec é compatível (recomendado: MP4 H.264/AAC ou WebM).
-      </p>
+      <div id="player-error" class="player-error-box hidden">
+        <p id="player-error-msg" class="error-msg"></p>
+        <div id="player-admin-hint" class="player-admin-hint hidden">
+          <p>Como administrador, envie uma nova versão convertida deste vídeo usando o comando abaixo (H.264/AAC até 1080p):</p>
+          <pre id="player-ffmpeg-cmd" class="player-ffmpeg-cmd"></pre>
+          <button id="copy-ffmpeg-btn" type="button" class="btn-secondary">Copiar comando</button>
+        </div>
+      </div>
     </div>
   </div>
 

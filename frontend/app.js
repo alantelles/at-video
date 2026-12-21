@@ -32,6 +32,8 @@ const collectionFormTitle = document.getElementById("collection-form-title");
 const collectionFormName = document.getElementById("collection-form-name");
 const collectionFormPath = document.getElementById("collection-form-path");
 const collectionFormCancelBtn = document.getElementById("collection-form-cancel-btn");
+const settingsForm = document.getElementById("settings-form");
+const disableVideoTranscodeCheckbox = document.getElementById("disable-video-transcode-checkbox");
 
 let currentUsername = "";
 let currentRole = "viewer";
@@ -73,7 +75,27 @@ const playerModal = document.getElementById("player-modal");
 const playerTitle = document.getElementById("player-title");
 const videoPlayer = document.getElementById("video-player");
 const playerError = document.getElementById("player-error");
+const playerErrorMsg = document.getElementById("player-error-msg");
+const playerAdminHint = document.getElementById("player-admin-hint");
+const playerFfmpegCmd = document.getElementById("player-ffmpeg-cmd");
+const copyFfmpegBtn = document.getElementById("copy-ffmpeg-btn");
 const closePlayerBtn = document.getElementById("close-player");
+const audioTrackWrap = document.getElementById("audio-track-wrap");
+const audioTrackSelect = document.getElementById("audio-track-select");
+const subtitleTrackWrap = document.getElementById("subtitle-track-wrap");
+const subtitleTrackSelect = document.getElementById("subtitle-track-select");
+
+let currentPlayerItem = null;
+let currentAudioTracks = [];
+let currentSubtitleTracks = [];
+let currentVideoCodec = "";
+let disableVideoTranscode = false;
+let currentAudioIndex = 0;
+let currentSubtitleId = "";
+let currentStreamOffset = 0;
+let currentTrackObjectUrl = null;
+let currentVideoMode = "direct"; // "direct" | "stream"
+let tracksRequestSeq = 0;
 
 function showLogin() {
   adminView.classList.add("hidden");
@@ -183,28 +205,358 @@ function closeDetail() {
 }
 
 function requestVideoFullscreen() {
-  const el = videoPlayer;
+  const el = playerModal;
   if (el.requestFullscreen) {
     el.requestFullscreen().catch(() => {});
   } else if (el.webkitRequestFullscreen) {
     el.webkitRequestFullscreen();
-  } else if (el.webkitEnterFullscreen) {
-    el.webkitEnterFullscreen();
+  } else if (videoPlayer.webkitEnterFullscreen) {
+    videoPlayer.webkitEnterFullscreen();
   }
 }
 
-function openPlayer(item) {
-  playerTitle.textContent = item.title;
+function clearVideoSubtitleTracks() {
+  const existing = videoPlayer.querySelectorAll("track");
+  existing.forEach((tr) => tr.remove());
+  if (currentTrackObjectUrl) {
+    URL.revokeObjectURL(currentTrackObjectUrl);
+    currentTrackObjectUrl = null;
+  }
+}
+
+function resetPlayerTrackControls() {
+  currentAudioTracks = [];
+  currentSubtitleTracks = [];
+  currentVideoCodec = "";
+  currentAudioIndex = 0;
+  currentSubtitleId = "";
+  currentStreamOffset = 0;
+  currentVideoMode = "direct";
+  audioTrackSelect.innerHTML = "";
+  subtitleTrackSelect.innerHTML = "";
+  audioTrackWrap.classList.add("hidden");
+  subtitleTrackWrap.classList.add("hidden");
+  clearVideoSubtitleTracks();
+}
+
+function getFileNameFromMediaPath(mediaPath) {
+  if (!mediaPath) return "entrada.mkv";
+  const parts = mediaPath.split("/");
+  const last = parts[parts.length - 1] || "entrada.mkv";
+  try {
+    return decodeURIComponent(last);
+  } catch {
+    return last;
+  }
+}
+
+function buildRecommendedFfmpegCommand(mediaPath) {
+  const inputName = getFileNameFromMediaPath(mediaPath);
+  const dotIdx = inputName.lastIndexOf(".");
+  const baseName = dotIdx > 0 ? inputName.slice(0, dotIdx) : inputName;
+  const outputName = `${baseName}.mp4`;
+  return `ffmpeg -i "${inputName}" -map 0:v:0 -map 0:a -c:v libx264 -preset medium -crf 22 -pix_fmt yuv420p -vf "scale='min(1920,iw)':-2" -c:a aac -ac 2 -b:a 192k -movflags +faststart "${outputName}"`;
+}
+
+function showPlayerError(message) {
+  playerErrorMsg.textContent = message;
+  if (isAdminUser() && currentPlayerItem) {
+    playerFfmpegCmd.textContent = buildRecommendedFfmpegCommand(currentPlayerItem.path);
+    copyFfmpegBtn.textContent = "Copiar comando";
+    playerAdminHint.classList.remove("hidden");
+  } else {
+    playerAdminHint.classList.add("hidden");
+  }
+  playerError.classList.remove("hidden");
+}
+
+function hidePlayerError() {
   playerError.classList.add("hidden");
+  playerAdminHint.classList.add("hidden");
+}
+
+copyFfmpegBtn.addEventListener("click", async () => {
+  const cmd = playerFfmpegCmd.textContent;
+  if (!cmd) return;
+  try {
+    await navigator.clipboard.writeText(cmd);
+    copyFfmpegBtn.textContent = "Copiado!";
+    setTimeout(() => {
+      copyFfmpegBtn.textContent = "Copiar comando";
+    }, 2000);
+  } catch {
+    const sel = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(playerFfmpegCmd);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+});
+
+function parseVttTime(ts) {
+  const m = ts.trim().match(/^(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})$/);
+  if (!m) return null;
+  const h = Number(m[1] || 0);
+  const min = Number(m[2]);
+  const sec = Number(m[3]);
+  const ms = Number(m[4]);
+  return h * 3600 + min * 60 + sec + ms / 1000;
+}
+
+function formatVttTime(totalSec) {
+  const clamped = Math.max(0, totalSec);
+  const msTotal = Math.round(clamped * 1000);
+  const h = Math.floor(msTotal / 3600000);
+  const min = Math.floor((msTotal % 3600000) / 60000);
+  const sec = Math.floor((msTotal % 60000) / 1000);
+  const ms = msTotal % 1000;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
+}
+
+function shiftVttTimestamps(vttText, offsetSec) {
+  if (!offsetSec || offsetSec <= 0) {
+    return vttText;
+  }
+  const lines = vttText.replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  const arrowRe = /^((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s*-->\s*((?:\d+:)?\d{2}:\d{2}[.,]\d{3})(.*)$/;
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(arrowRe);
+    if (!match) {
+      out.push(lines[i]);
+      continue;
+    }
+    const start = parseVttTime(match[1]);
+    const end = parseVttTime(match[2]);
+    if (start === null || end === null || end <= offsetSec) {
+      // Pula este cue inteiro se terminou antes do offset
+      out.pop();
+      while (i + 1 < lines.length && lines[i + 1].trim() !== "") {
+        i++;
+      }
+      continue;
+    }
+    const newStart = Math.max(0, start - offsetSec);
+    const newEnd = Math.max(newStart + 0.05, end - offsetSec);
+    out.push(`${formatVttTime(newStart)} --> ${formatVttTime(newEnd)}${match[3] || ""}`);
+  }
+  return out.join("\n");
+}
+
+function buildSubtitleUrl(item, track) {
+  const params = new URLSearchParams({
+    path: item.path,
+    source: track.source,
+  });
+  if (track.source === "external") {
+    params.set("file", track.file);
+  } else {
+    params.set("index", String(track.stream_idx));
+  }
+  return `/api/media/subtitle?${params.toString()}`;
+}
+
+async function applySelectedSubtitle(subId) {
+  currentSubtitleId = subId || "";
+  clearVideoSubtitleTracks();
+
+  if (!currentSubtitleId || !currentPlayerItem) {
+    return;
+  }
+  const trackInfo = currentSubtitleTracks.find((t) => t.id === currentSubtitleId);
+  if (!trackInfo || !trackInfo.supported) {
+    return;
+  }
+
+  const itemRef = currentPlayerItem;
+  const offset = currentVideoMode === "stream" ? currentStreamOffset : 0;
+  try {
+    const resp = await fetch(buildSubtitleUrl(itemRef, trackInfo), {
+      credentials: "same-origin",
+    });
+    if (!resp.ok || currentPlayerItem !== itemRef || currentSubtitleId !== subId) {
+      return;
+    }
+    let vtt = await resp.text();
+    if (offset > 0) {
+      vtt = shiftVttTimestamps(vtt, offset);
+    }
+    const blob = new Blob([vtt], { type: "text/vtt;charset=utf-8" });
+    currentTrackObjectUrl = URL.createObjectURL(blob);
+
+    const trackEl = document.createElement("track");
+    trackEl.kind = "subtitles";
+    trackEl.label = trackInfo.label;
+    trackEl.srclang = trackInfo.language || "und";
+    trackEl.src = currentTrackObjectUrl;
+    trackEl.default = true;
+    videoPlayer.appendChild(trackEl);
+
+    const activate = () => {
+      for (let i = 0; i < videoPlayer.textTracks.length; i++) {
+        videoPlayer.textTracks[i].mode = i === 0 ? "showing" : "disabled";
+      }
+    };
+    trackEl.addEventListener("load", activate, { once: true });
+    activate();
+  } catch {
+    // Falha silenciosa se a legenda não puder ser carregada.
+  }
+}
+
+function renderPlayerTrackSelects(audioTracks, subtitleTracks) {
+  currentAudioTracks = Array.isArray(audioTracks) ? audioTracks : [];
+  currentSubtitleTracks = Array.isArray(subtitleTracks) ? subtitleTracks : [];
+
+  audioTrackSelect.innerHTML = "";
+  if (currentAudioTracks.length > 1) {
+    currentAudioTracks.forEach((tr) => {
+      const opt = document.createElement("option");
+      opt.value = String(tr.index);
+      opt.textContent = tr.label;
+      if (tr.index === currentAudioIndex) {
+        opt.selected = true;
+      }
+      audioTrackSelect.appendChild(opt);
+    });
+    audioTrackWrap.classList.remove("hidden");
+  } else {
+    audioTrackWrap.classList.add("hidden");
+  }
+
+  subtitleTrackSelect.innerHTML = "";
+  if (currentSubtitleTracks.length > 0) {
+    const offOpt = document.createElement("option");
+    offOpt.value = "";
+    offOpt.textContent = "Desligada";
+    subtitleTrackSelect.appendChild(offOpt);
+
+    currentSubtitleTracks.forEach((tr) => {
+      const opt = document.createElement("option");
+      opt.value = tr.id;
+      opt.textContent = tr.label;
+      opt.disabled = !tr.supported;
+      if (tr.id === currentSubtitleId) {
+        opt.selected = true;
+      }
+      subtitleTrackSelect.appendChild(opt);
+    });
+    subtitleTrackWrap.classList.remove("hidden");
+  } else {
+    subtitleTrackWrap.classList.add("hidden");
+  }
+}
+
+async function loadTracksForItem(item, seq) {
+  try {
+    const params = new URLSearchParams({ path: item.path });
+    const resp = await fetch(`/api/media/tracks?${params.toString()}`, {
+      credentials: "same-origin",
+    });
+    if (!resp.ok || seq !== tracksRequestSeq || currentPlayerItem !== item) {
+      return;
+    }
+    const data = await resp.json().catch(() => ({}));
+    if (seq !== tracksRequestSeq || currentPlayerItem !== item) {
+      return;
+    }
+    currentVideoCodec = data.video_codec || "";
+    disableVideoTranscode = Boolean(data.disable_video_transcode);
+    renderPlayerTrackSelects(data.audio_tracks || [], data.subtitles || []);
+  } catch {
+    // Mantém reprodução direta mesmo se a consulta de faixas falhar.
+  }
+}
+
+function switchAudioTrack(newAudioIdx) {
+  if (!currentPlayerItem) return;
+  const idx = Number(newAudioIdx);
+  if (Number.isNaN(idx) || idx < 0) return;
+
+  const wasPaused = videoPlayer.paused;
+  const currentPos =
+    (currentVideoMode === "stream" ? currentStreamOffset : 0) + (videoPlayer.currentTime || 0);
+  const trackInfo = currentAudioTracks.find((t) => t.index === idx);
+  hidePlayerError();
+
+  if (idx === 0 && (!trackInfo || trackInfo.compatible)) {
+    currentAudioIndex = idx;
+    currentVideoMode = "direct";
+    currentStreamOffset = 0;
+    videoPlayer.src = currentPlayerItem.path;
+    videoPlayer.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (currentPos > 0) {
+          videoPlayer.currentTime = currentPos;
+        }
+        if (currentSubtitleId) {
+          applySelectedSubtitle(currentSubtitleId);
+        }
+        if (!wasPaused) {
+          videoPlayer.play().catch(() => {});
+        }
+      },
+      { once: true }
+    );
+    return;
+  }
+
+  if (disableVideoTranscode && currentVideoCodec && currentVideoCodec !== "h264") {
+    audioTrackSelect.value = String(currentAudioIndex);
+    showPlayerError(
+      `Não é possível reproduzir esta faixa de áudio: o vídeo está em ${currentVideoCodec.toUpperCase()} e a conversão em tempo real está desabilitada.`
+    );
+    return;
+  }
+
+  currentAudioIndex = idx;
+  currentVideoMode = "stream";
+  currentStreamOffset = currentPos > 0.5 ? currentPos : 0;
+  const params = new URLSearchParams({
+    path: currentPlayerItem.path,
+    audio: String(idx),
+  });
+  if (currentStreamOffset > 0) {
+    params.set("start", currentStreamOffset.toFixed(2));
+  }
+  videoPlayer.src = `/api/media/stream?${params.toString()}`;
+  if (currentSubtitleId) {
+    applySelectedSubtitle(currentSubtitleId);
+  }
+  if (!wasPaused) {
+    videoPlayer.play().catch(() => {});
+  }
+}
+
+audioTrackSelect.addEventListener("change", () => {
+  switchAudioTrack(audioTrackSelect.value);
+});
+
+subtitleTrackSelect.addEventListener("change", () => {
+  applySelectedSubtitle(subtitleTrackSelect.value);
+});
+
+function openPlayer(item) {
+  tracksRequestSeq += 1;
+  const seq = tracksRequestSeq;
+  currentPlayerItem = item;
+  resetPlayerTrackControls();
+
+  playerTitle.textContent = item.title;
+  hidePlayerError();
   videoPlayer.src = item.path;
   playerModal.classList.remove("hidden");
   videoPlayer.play().catch(() => {
     // Autoplay pode ser bloqueado pelo navegador até interação adicional.
   });
   requestVideoFullscreen();
+  loadTracksForItem(item, seq);
 }
 
 function closePlayer() {
+  tracksRequestSeq += 1;
+  currentPlayerItem = null;
   if (document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => {});
   } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
@@ -212,14 +564,23 @@ function closePlayer() {
   }
   playerModal.classList.add("hidden");
   videoPlayer.pause();
+  resetPlayerTrackControls();
   videoPlayer.removeAttribute("src");
   videoPlayer.load();
-  playerError.classList.add("hidden");
+  hidePlayerError();
 }
 
 videoPlayer.addEventListener("error", () => {
   if (videoPlayer.getAttribute("src")) {
-    playerError.classList.remove("hidden");
+    if (disableVideoTranscode && currentVideoCodec && currentVideoCodec !== "h264") {
+      showPlayerError(
+        `Não foi possível reproduzir este vídeo no navegador (codec ${currentVideoCodec.toUpperCase()} e transcode desabilitado).`
+      );
+    } else {
+      showPlayerError(
+        "Não foi possível reproduzir este vídeo no navegador. O formato ou codec pode não ser suportado."
+      );
+    }
   }
 });
 
@@ -880,6 +1241,21 @@ async function loadAdminCollections() {
   return true;
 }
 
+async function loadAdminSettings() {
+  const response = await fetch("/api/admin/settings", { credentials: "same-origin" });
+  if (response.status === 401) {
+    showLogin();
+    return false;
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    return false;
+  }
+  disableVideoTranscode = Boolean(data.disable_video_transcode);
+  disableVideoTranscodeCheckbox.checked = disableVideoTranscode;
+  return true;
+}
+
 async function openAdmin() {
   if (!isAdminUser()) return;
   setAdminFeedback("");
@@ -888,7 +1264,7 @@ async function openAdmin() {
   appView.classList.add("hidden");
   detailView.classList.add("hidden");
   adminView.classList.remove("hidden");
-  await Promise.all([loadAdminUsers(), loadAdminCollections()]);
+  await Promise.all([loadAdminUsers(), loadAdminCollections(), loadAdminSettings()]);
 }
 
 async function closeAdmin() {
@@ -904,6 +1280,26 @@ adminNewUserBtn.addEventListener("click", () => openUserForm(null));
 userFormCancelBtn.addEventListener("click", closeUserForm);
 adminNewCollectionBtn.addEventListener("click", () => openCollectionForm(null));
 collectionFormCancelBtn.addEventListener("click", closeCollectionForm);
+
+settingsForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const resp = await fetch("/api/admin/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({
+      disable_video_transcode: disableVideoTranscodeCheckbox.checked,
+    }),
+  });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    setAdminFeedback(data.error || "Erro ao salvar configurações.", true);
+    return;
+  }
+  disableVideoTranscode = Boolean(data.disable_video_transcode);
+  disableVideoTranscodeCheckbox.checked = disableVideoTranscode;
+  setAdminFeedback("Configurações de reprodução salvas.");
+});
 
 collectionForm.addEventListener("submit", async (event) => {
   event.preventDefault();

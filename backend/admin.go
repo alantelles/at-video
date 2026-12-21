@@ -679,3 +679,51 @@ func (s *Server) handleAdminCollectionByName(w http.ResponseWriter, r *http.Requ
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
 	}
 }
+
+type AdminSettingsPayload struct {
+	DisableVideoTranscode bool `json:"disable_video_transcode"`
+}
+
+func (s *Server) isVideoTranscodeDisabled() bool {
+	s.cfgMu.RLock()
+	defer s.cfgMu.RUnlock()
+	return s.cfg.DisableVideoTranscode
+}
+
+func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireAdmin(w, r); !ok {
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, AdminSettingsPayload{
+			DisableVideoTranscode: s.isVideoTranscodeDisabled(),
+		})
+
+	case http.MethodPut:
+		var req AdminSettingsPayload
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON inválido"})
+			return
+		}
+
+		s.cfgMu.Lock()
+		prev := s.cfg.DisableVideoTranscode
+		s.cfg.DisableVideoTranscode = req.DisableVideoTranscode
+		if err := s.saveConfigLocked(); err != nil {
+			s.cfg.DisableVideoTranscode = prev
+			s.cfgMu.Unlock()
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Falha ao salvar configuração: " + err.Error()})
+			return
+		}
+		s.cfgMu.Unlock()
+
+		writeJSON(w, http.StatusOK, AdminSettingsPayload{
+			DisableVideoTranscode: req.DisableVideoTranscode,
+		})
+
+	default:
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+	}
+}

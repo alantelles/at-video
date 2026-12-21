@@ -565,9 +565,41 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 16px;
   padding: 12px 20px;
   background: rgba(0, 0, 0, 0.85);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.player-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.player-select-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.player-select-wrap select {
+  background: #1f1f1f;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 0.85rem;
+  max-width: 220px;
+  outline: none;
+  cursor: pointer;
+}
+
+.player-select-wrap select:focus {
+  border-color: var(--accent);
 }
 
 .player-title {
@@ -610,17 +642,49 @@ body {
   outline: none;
 }
 
-#player-error {
+.player-error-box {
   position: absolute;
   bottom: 24px;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(0, 0, 0, 0.85);
-  border: 1px solid rgba(255, 107, 107, 0.4);
-  border-radius: 6px;
-  padding: 12px 20px;
-  text-align: center;
-  max-width: 90%;
+  background: rgba(15, 15, 15, 0.94);
+  border: 1px solid rgba(255, 107, 107, 0.45);
+  border-radius: 8px;
+  padding: 14px 20px;
+  text-align: left;
+  max-width: min(92%, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.player-error-box .error-msg {
+  margin-top: 0;
+}
+
+.player-admin-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+}
+
+.player-ffmpeg-cmd {
+  background: #0a0a0a;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  color: #e8e8e8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.player-admin-hint .btn-secondary {
+  align-self: flex-start;
 }
 
 @media (max-width: 640px) {

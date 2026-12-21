@@ -13,6 +13,23 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+MISSING_MEDIA_TOOLS=()
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  MISSING_MEDIA_TOOLS+=("ffmpeg")
+fi
+if ! command -v ffprobe >/dev/null 2>&1; then
+  MISSING_MEDIA_TOOLS+=("ffprobe")
+fi
+if [ "${#MISSING_MEDIA_TOOLS[@]}" -gt 0 ]; then
+  echo "Aviso: ferramentas de mídia não encontradas no PATH: ${MISSING_MEDIA_TOOLS[*]}"
+  echo "  Sem ffmpeg/ffprobe, a seleção de faixas de áudio e legendas embutidas não funcionará."
+  echo "  Para instalar (Debian/Ubuntu): sudo apt update && sudo apt install -y ffmpeg"
+  echo
+else
+  echo "OK: ffmpeg e ffprobe encontrados ($(ffmpeg -version 2>/dev/null | head -n 1))."
+  echo
+fi
+
 read -r -p "Diretório de instalação [${SCRIPT_DIR}]: " INSTALL_DIR
 INSTALL_DIR="${INSTALL_DIR:-$SCRIPT_DIR}"
 INSTALL_DIR="${INSTALL_DIR/#\~/$HOME}"
@@ -151,6 +168,7 @@ cfg = {
     "tmdb_token": "",
     "port": str(port),
     "secure_cookie": False,
+    "disable_video_transcode": False,
     "collections": collections,
     "users": [
         {

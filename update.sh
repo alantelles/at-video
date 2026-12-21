@@ -35,6 +35,23 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
+MISSING_MEDIA_TOOLS=()
+if ! command -v ffmpeg >/dev/null 2>&1; then
+  MISSING_MEDIA_TOOLS+=("ffmpeg")
+fi
+if ! command -v ffprobe >/dev/null 2>&1; then
+  MISSING_MEDIA_TOOLS+=("ffprobe")
+fi
+if [ "${#MISSING_MEDIA_TOOLS[@]}" -gt 0 ]; then
+  echo "Aviso: ferramentas de mídia não encontradas no PATH: ${MISSING_MEDIA_TOOLS[*]}"
+  echo "  Sem ffmpeg/ffprobe, a seleção de faixas de áudio e legendas embutidas não funcionará."
+  echo "  Para instalar (Debian/Ubuntu): sudo apt update && sudo apt install -y ffmpeg"
+  echo
+else
+  echo "OK: ffmpeg e ffprobe encontrados ($(ffmpeg -version 2>/dev/null | head -n 1))."
+  echo
+fi
+
 DEFAULT_DIR="$SCRIPT_DIR"
 if [ -d "/opt/at-video/backend" ] && [ -f "/opt/at-video/backend/config.json" ]; then
   DEFAULT_DIR="/opt/at-video"
@@ -81,6 +98,10 @@ with open(config_path, "r", encoding="utf-8") as f:
     cfg = json.load(f)
 
 changed = False
+if "disable_video_transcode" not in cfg or not isinstance(cfg.get("disable_video_transcode"), bool):
+    cfg["disable_video_transcode"] = False
+    changed = True
+
 users = cfg.get("users")
 if not isinstance(users, list):
     users = []

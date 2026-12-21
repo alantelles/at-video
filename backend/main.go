@@ -56,14 +56,15 @@ type CollectionConfig struct {
 }
 
 type Config struct {
-	FrontendRoot string             `json:"frontend_root"`
-	CatalogCache string             `json:"catalog_cache"`
-	MetadataDir  string             `json:"metadata_dir"`
-	TMDBToken    string             `json:"tmdb_token"`
-	Port         string             `json:"port"`
-	SecureCookie bool               `json:"secure_cookie"`
-	Collections  []CollectionConfig `json:"collections"`
-	Users        []User             `json:"users"`
+	FrontendRoot          string             `json:"frontend_root"`
+	CatalogCache          string             `json:"catalog_cache"`
+	MetadataDir           string             `json:"metadata_dir"`
+	TMDBToken             string             `json:"tmdb_token"`
+	Port                  string             `json:"port"`
+	SecureCookie          bool               `json:"secure_cookie"`
+	DisableVideoTranscode bool               `json:"disable_video_transcode"`
+	Collections           []CollectionConfig `json:"collections"`
+	Users                 []User             `json:"users"`
 }
 
 type User struct {
@@ -859,9 +860,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/admin/users/", s.handleAdminUserByName)
 	mux.HandleFunc("/api/admin/collections", s.handleAdminCollections)
 	mux.HandleFunc("/api/admin/collections/", s.handleAdminCollectionByName)
+	mux.HandleFunc("/api/admin/settings", s.handleAdminSettings)
 	mux.HandleFunc("/api/metadata/enrich", s.handleMetadataEnrich)
 	mux.HandleFunc("/api/metadata/search", s.handleMetadataSearch)
 	mux.HandleFunc("/api/metadata/select", s.handleMetadataSelect)
+	mux.HandleFunc("/api/media/tracks", s.handleMediaTracks)
+	mux.HandleFunc("/api/media/subtitle", s.handleMediaSubtitle)
+	mux.HandleFunc("/api/media/stream", s.handleMediaStream)
 	mux.HandleFunc("/metadata/", s.handleMetadataFile)
 	mux.HandleFunc("/_auth", s.handleAuth)
 	mux.Handle("/media/", http.HandlerFunc(s.handleMedia))
