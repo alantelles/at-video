@@ -333,6 +333,92 @@ body {
   opacity: 0.8;
 }
 
+.catalog-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.catalog-search-wrap {
+  position: relative;
+  max-width: 440px;
+}
+
+.catalog-search-input {
+  width: 100%;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 38px 10px 14px;
+  font-size: 0.95rem;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.catalog-search-input:focus {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+}
+
+.catalog-search-input::placeholder {
+  color: var(--text-muted);
+}
+
+.catalog-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1.3rem;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.catalog-search-clear:hover {
+  color: var(--text);
+}
+
+.letter-index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.letter-btn {
+  min-width: 34px;
+  height: 32px;
+  padding: 0 9px;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.letter-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.letter-btn.active {
+  background: var(--accent);
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.letter-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
 .catalog-content {
   width: 100%;
 }
@@ -854,6 +940,31 @@ body {
   color: #ff8b8b;
 }
 
+.player-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.player-back-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.player-back-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.12);
+}
+
 .player-title {
   font-size: 1.05rem;
   font-weight: 600;
@@ -1070,8 +1181,13 @@ body {
     padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
   }
 
-  .player-title {
+  .player-title-wrap {
     flex: 1 1 calc(100% - 48px);
+    min-width: 0;
+    order: 1;
+  }
+
+  .player-title {
     font-size: 0.95rem;
   }
 

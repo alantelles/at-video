@@ -18,6 +18,9 @@ const rescanBtn = document.getElementById("rescan-btn");
 const adminBtn = document.getElementById("admin-btn");
 const logoutBtn = document.getElementById("logout-btn");
 const collectionTabsEl = document.getElementById("collection-tabs");
+const catalogSearchInput = document.getElementById("catalog-search-input");
+const catalogSearchClear = document.getElementById("catalog-search-clear");
+const letterIndexEl = document.getElementById("letter-index");
 const catalogEl = document.getElementById("catalog");
 
 const adminView = document.getElementById("admin-view");
@@ -51,6 +54,8 @@ let currentUsername = "";
 let currentRole = "viewer";
 let currentCollections = [];
 let activeCollectionName = "";
+let activeLetter = "A";
+let catalogSearchQuery = "";
 let selectedItem = null;
 let selectedCollectionName = "";
 let tmdbEnabled = false;
@@ -100,6 +105,7 @@ const playerErrorMsg = document.getElementById("player-error-msg");
 const playerAdminHint = document.getElementById("player-admin-hint");
 const playerFfmpegCmd = document.getElementById("player-ffmpeg-cmd");
 const copyFfmpegBtn = document.getElementById("copy-ffmpeg-btn");
+const playerBackBtn = document.getElementById("player-back-btn");
 const closePlayerBtn = document.getElementById("close-player");
 const audioTrackWrap = document.getElementById("audio-track-wrap");
 const audioTrackSelect = document.getElementById("audio-track-select");
@@ -146,6 +152,12 @@ function clearPlayerIdleTimer() {
   }
 }
 
+function hidePlayerControlsNow() {
+  clearPlayerIdleTimer();
+  isHoveringPlayerControls = false;
+  playerModal.classList.add("controls-idle");
+}
+
 function showPlayerControls() {
   playerModal.classList.remove("controls-idle");
   clearPlayerIdleTimer();
@@ -158,19 +170,24 @@ function showPlayerControls() {
   }, 3000);
 }
 
-playerModal.addEventListener("mousemove", showPlayerControls);
-playerModal.addEventListener("mousedown", showPlayerControls);
-playerModal.addEventListener("touchstart", showPlayerControls, { passive: true });
+playerModal.addEventListener("pointermove", (event) => {
+  if (event.pointerType === "mouse") {
+    showPlayerControls();
+  }
+});
+playerModal.addEventListener("pointerdown", showPlayerControls, { passive: true });
 playerModal.addEventListener("keydown", showPlayerControls);
 
 const playerTopbarEl = playerModal.querySelector(".player-topbar");
 [playerTopbarEl, streamSeekBar].forEach((el) => {
   if (!el) return;
-  el.addEventListener("mouseenter", () => {
+  el.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
     isHoveringPlayerControls = true;
     showPlayerControls();
   });
-  el.addEventListener("mouseleave", () => {
+  el.addEventListener("pointerleave", (event) => {
+    if (event.pointerType !== "mouse") return;
     isHoveringPlayerControls = false;
     showPlayerControls();
   });
@@ -295,11 +312,16 @@ async function showLogin(forceProfiles = false) {
   loginError.classList.add("hidden");
   profilesError.classList.add("hidden");
   collectionTabsEl.innerHTML = "";
+  letterIndexEl.innerHTML = "";
   catalogEl.innerHTML = "";
+  catalogSearchInput.value = "";
+  catalogSearchClear.classList.add("hidden");
   currentUsername = "";
   currentRole = "viewer";
   currentCollections = [];
   activeCollectionName = "";
+  activeLetter = "A";
+  catalogSearchQuery = "";
   selectedItem = null;
   switchProfileBtn.classList.add("hidden");
   enrichBtn.classList.add("hidden");
@@ -1294,28 +1316,7 @@ async function runTMDBSearch(query, year, clean) {
       const info = document.createElement("div");
       info.className = "tmdb-result-info";
 
-      if (isAdminUser()) {
-    let badgeText = "";
-    let badgeClass = "";
-    if (item.conversion_status === "running") {
-      badgeText = formatProgressBadgeText(item);
-      badgeClass = "is-running";
-    } else if (item.backup_path) {
-      badgeText = "Original salvo";
-      badgeClass = "is-backup";
-    } else if (item.incompatible) {
-      badgeText = "Incompatível";
-      badgeClass = "is-incompatible";
-    }
-    if (badgeText) {
-      const badge = document.createElement("span");
-      badge.className = `card-status-badge ${badgeClass}`;
-      badge.textContent = badgeText;
-      poster.appendChild(badge);
-    }
-  }
-
-  const title = document.createElement("div");
+      const title = document.createElement("div");
       title.className = "tmdb-result-title";
       title.textContent = res.year ? `${res.title} (${res.year})` : res.title;
       info.appendChild(title);
@@ -1395,6 +1396,7 @@ async function runTMDBSearch(query, year, clean) {
     }
   } catch {
     tmdbStatus.textContent = "Erro de conexão ao consultar o TMDB.";
+    tmdbStatus.classList.remove("hidden");
   }
 }
 
@@ -1498,7 +1500,14 @@ deleteBackupBtn.addEventListener("click", async () => {
     deleteBackupBtn.disabled = false;
   }
 });
-closePlayerBtn.addEventListener("click", closePlayer);
+playerBackBtn.addEventListener("click", closePlayer);
+closePlayerBtn.addEventListener("pointerdown", (event) => {
+  event.stopPropagation();
+});
+closePlayerBtn.addEventListener("click", (event) => {
+  event.stopPropagation();
+  hidePlayerControlsNow();
+});
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!playerModal.classList.contains("hidden")) {
@@ -1570,15 +1579,132 @@ function createCard(item, collectionName) {
   return card;
 }
 
+const INDEX_LETTERS = [
+  "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+  "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
+  "#",
+];
+
+function normalizeForSearch(text) {
+  return String(text || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+function getItemIndexLetter(title) {
+  const normalized = normalizeForSearch(title).trim();
+  if (!normalized) return "#";
+  const first = normalized.charAt(0).toUpperCase();
+  if (first >= "A" && first <= "Z") {
+    return first;
+  }
+  return "#";
+}
+
+function getItemSearchHaystack(item) {
+  const fileName = getFileNameFromMediaPath(item.path);
+  return normalizeForSearch([item.title, fileName, item.year, item.overview].filter(Boolean).join(" "));
+}
+
+function getLetterCounts(items) {
+  const counts = {};
+  for (const item of items) {
+    const letter = getItemIndexLetter(item.title);
+    counts[letter] = (counts[letter] || 0) + 1;
+  }
+  return counts;
+}
+
+function ensureValidActiveLetter(items) {
+  if (items.length === 0) {
+    return;
+  }
+  if (activeLetter === "ALL") {
+    return;
+  }
+  const counts = getLetterCounts(items);
+  if (counts[activeLetter]) {
+    return;
+  }
+  if (counts.A) {
+    activeLetter = "A";
+    return;
+  }
+  for (const letter of INDEX_LETTERS) {
+    if (counts[letter]) {
+      activeLetter = letter;
+      return;
+    }
+  }
+}
+
+function renderLetterIndex(items) {
+  letterIndexEl.innerHTML = "";
+  if (items.length === 0) {
+    return;
+  }
+
+  const counts = getLetterCounts(items);
+  const searching = catalogSearchQuery.trim().length > 0;
+
+  for (const letter of INDEX_LETTERS) {
+    const count = counts[letter] || 0;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "letter-btn";
+    btn.textContent = letter;
+    if (count === 0) {
+      btn.disabled = true;
+    } else {
+      btn.title = `${count} vídeo(s)`;
+    }
+    if (!searching && activeLetter === letter) {
+      btn.classList.add("active");
+    }
+    btn.addEventListener("click", () => {
+      activeLetter = letter;
+      if (catalogSearchQuery) {
+        catalogSearchQuery = "";
+        catalogSearchInput.value = "";
+        catalogSearchClear.classList.add("hidden");
+      }
+      renderActiveCollection();
+    });
+    letterIndexEl.appendChild(btn);
+  }
+
+  const allBtn = document.createElement("button");
+  allBtn.type = "button";
+  allBtn.className = "letter-btn";
+  allBtn.textContent = "Todas";
+  allBtn.title = `${items.length} vídeo(s)`;
+  if (!searching && activeLetter === "ALL") {
+    allBtn.classList.add("active");
+  }
+  allBtn.addEventListener("click", () => {
+    activeLetter = "ALL";
+    if (catalogSearchQuery) {
+      catalogSearchQuery = "";
+      catalogSearchInput.value = "";
+      catalogSearchClear.classList.add("hidden");
+    }
+    renderActiveCollection();
+  });
+  letterIndexEl.appendChild(allBtn);
+}
+
 function renderActiveCollection() {
   catalogEl.innerHTML = "";
   const active = currentCollections.find((col) => col.name === activeCollectionName);
   if (!active) {
+    letterIndexEl.innerHTML = "";
     return;
   }
 
   const items = Array.isArray(active.items) ? active.items : [];
   if (items.length === 0) {
+    letterIndexEl.innerHTML = "";
     const empty = document.createElement("p");
     empty.className = "empty-state";
     empty.textContent = "Nenhum vídeo encontrado nesta coleção.";
@@ -1586,13 +1712,51 @@ function renderActiveCollection() {
     return;
   }
 
+  ensureValidActiveLetter(items);
+  renderLetterIndex(items);
+
+  const rawQuery = catalogSearchQuery.trim();
+  let filtered;
+  if (rawQuery) {
+    const normQuery = normalizeForSearch(rawQuery);
+    filtered = items.filter((item) => getItemSearchHaystack(item).includes(normQuery));
+  } else if (activeLetter === "ALL") {
+    filtered = items;
+  } else {
+    filtered = items.filter((item) => getItemIndexLetter(item.title) === activeLetter);
+  }
+
+  if (filtered.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = rawQuery
+      ? `Nenhum vídeo encontrado para "${rawQuery}".`
+      : `Nenhum vídeo encontrado para a letra "${activeLetter}".`;
+    catalogEl.appendChild(empty);
+    return;
+  }
+
   const grid = document.createElement("div");
   grid.className = "movies-grid";
-  for (const item of items) {
+  for (const item of filtered) {
     grid.appendChild(createCard(item, active.name));
   }
   catalogEl.appendChild(grid);
 }
+
+catalogSearchInput.addEventListener("input", () => {
+  catalogSearchQuery = catalogSearchInput.value;
+  catalogSearchClear.classList.toggle("hidden", !catalogSearchQuery);
+  renderActiveCollection();
+});
+
+catalogSearchClear.addEventListener("click", () => {
+  catalogSearchQuery = "";
+  catalogSearchInput.value = "";
+  catalogSearchClear.classList.add("hidden");
+  catalogSearchInput.focus();
+  renderActiveCollection();
+});
 
 function renderTabs() {
   collectionTabsEl.innerHTML = "";
@@ -1617,6 +1781,7 @@ function renderTabs() {
 
     btn.addEventListener("click", () => {
       activeCollectionName = col.name;
+      activeLetter = "A";
       renderTabs();
       renderActiveCollection();
     });

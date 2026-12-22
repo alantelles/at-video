@@ -52,6 +52,13 @@
 
     <main class="catalog-container">
       <nav id="collection-tabs" class="collection-tabs" aria-label="Coleções"></nav>
+      <div class="catalog-toolbar">
+        <div class="catalog-search-wrap">
+          <input id="catalog-search-input" class="catalog-search-input" type="search" placeholder="Buscar por título ou nome do arquivo..." autocomplete="off" aria-label="Buscar por título ou nome do arquivo">
+          <button id="catalog-search-clear" class="catalog-search-clear hidden" type="button" aria-label="Limpar busca">&times;</button>
+        </div>
+        <nav id="letter-index" class="letter-index" aria-label="Índice por letra"></nav>
+      </div>
       <section id="catalog" class="catalog-content"></section>
     </main>
   </div>
@@ -206,7 +213,10 @@
   <!-- Player em Tela Cheia -->
   <div id="player-modal" class="player-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="player-title">
     <div class="player-topbar">
-      <h2 id="player-title" class="player-title"></h2>
+      <div class="player-title-wrap">
+        <button id="player-back-btn" class="player-back-btn" type="button" aria-label="Voltar">&larr;</button>
+        <h2 id="player-title" class="player-title"></h2>
+      </div>
       <div class="player-controls">
         <label id="audio-track-wrap" class="player-select-wrap hidden">
           <span>Áudio</span>
@@ -223,7 +233,7 @@
         </div>
         <span id="subtitle-status" class="subtitle-status hidden" aria-live="polite"></span>
       </div>
-      <button id="close-player" class="btn-close" type="button" aria-label="Fechar player">&times;</button>
+      <button id="close-player" class="btn-close" type="button" aria-label="Ocultar controles" title="Ocultar controles">&times;</button>
     </div>
     <div class="player-wrapper">
       <video id="video-player" preload="metadata" playsinline></video>
