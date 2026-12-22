@@ -758,10 +758,15 @@ body {
 .player-overlay {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  width: 100dvw;
+  height: 100vh;
+  height: 100dvh;
   background: #000;
   z-index: 300;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .player-topbar {
@@ -791,9 +796,10 @@ body {
 
 .player-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
+  gap: 8px 12px;
+  min-width: 0;
 }
 
 .player-select-wrap {
@@ -1028,6 +1034,67 @@ body {
   .detail-poster {
     flex: none;
     width: 180px;
+  }
+}
+
+@media (max-width: 720px) {
+  .player-topbar {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+  }
+
+  .player-title {
+    flex: 1 1 calc(100% - 48px);
+    font-size: 0.95rem;
+  }
+
+  .player-controls {
+    width: 100%;
+    order: 3;
+    gap: 8px;
+  }
+
+  .player-select-wrap {
+    flex: 1 1 140px;
+    min-width: 0;
+    font-size: 0.8rem;
+  }
+
+  .player-select-wrap select {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 0.82rem;
+    padding: 6px 8px;
+  }
+
+  .subtitle-offset-wrap {
+    flex-shrink: 0;
+  }
+
+  .btn-close {
+    order: 2;
+    font-size: 1.8rem;
+    padding: 0 4px;
+  }
+
+  .stream-seek-bar {
+    gap: 6px;
+    padding: 12px max(10px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  .player-volume-range {
+    display: none;
+  }
+
+  .stream-time {
+    font-size: 0.76rem;
+    min-width: 38px;
+  }
+
+  .player-ctrl-btn {
+    padding: 4px 6px;
   }
 }
 

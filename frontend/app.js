@@ -603,12 +603,31 @@ function closeDetail() {
   appView.classList.remove("hidden");
 }
 
+function lockLandscapeIfSupported() {
+  if (screen.orientation && typeof screen.orientation.lock === "function") {
+    screen.orientation.lock("landscape").catch(() => {});
+  }
+}
+
+function unlockOrientationIfSupported() {
+  if (screen.orientation && typeof screen.orientation.unlock === "function") {
+    try {
+      screen.orientation.unlock();
+    } catch {
+      // Ignora em navegadores que não permitem unlock.
+    }
+  }
+}
+
 function requestVideoFullscreen() {
   const el = playerModal;
   if (el.requestFullscreen) {
-    el.requestFullscreen().catch(() => {});
+    el.requestFullscreen()
+      .then(() => lockLandscapeIfSupported())
+      .catch(() => {});
   } else if (el.webkitRequestFullscreen) {
     el.webkitRequestFullscreen();
+    lockLandscapeIfSupported();
   } else if (videoPlayer.webkitEnterFullscreen) {
     videoPlayer.webkitEnterFullscreen();
   }
@@ -1144,8 +1163,10 @@ playerVolumeRange.addEventListener("input", () => {
 playerFullscreenBtn.addEventListener("click", () => {
   if (document.fullscreenElement && document.exitFullscreen) {
     document.exitFullscreen().catch(() => {});
+    unlockOrientationIfSupported();
   } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
     document.webkitExitFullscreen();
+    unlockOrientationIfSupported();
   } else {
     requestVideoFullscreen();
   }
@@ -1208,6 +1229,7 @@ function closePlayer() {
   } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
     document.webkitExitFullscreen();
   }
+  unlockOrientationIfSupported();
   playerModal.classList.add("hidden");
   videoPlayer.pause();
   resetPlayerTrackControls();
