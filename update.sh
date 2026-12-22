@@ -108,9 +108,17 @@ if [ ! -f "${SCRIPT_DIR}/backend/streaming-server" ]; then
   exit 1
 fi
 
+CFG_SUDO=""
+if [ ! -r "$CONFIG_PATH" ] || [ ! -w "$CONFIG_PATH" ]; then
+  if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+    echo "Aviso: sem permissão direta em ${CONFIG_PATH}; usando sudo para backup e migração."
+    CFG_SUDO="sudo"
+  fi
+fi
+
 TIMESTAMP="$(date +%Y%m%d%H%M%S)"
 BACKUP_CONFIG="${CONFIG_PATH}.bak.${TIMESTAMP}"
-cp -p "$CONFIG_PATH" "$BACKUP_CONFIG"
+$CFG_SUDO cp -p "$CONFIG_PATH" "$BACKUP_CONFIG"
 echo "Backup do config.json salvo em ${BACKUP_CONFIG}"
 
 echo
@@ -263,8 +271,16 @@ if changed:
 else:
     print("Nenhuma discrepância encontrada no config.json.")
 PY
-python3 "$PY_SCRIPT" "$CONFIG_PATH"
+$CFG_SUDO python3 "$PY_SCRIPT" "$CONFIG_PATH"
 rm -f "$PY_SCRIPT"
+
+if [ -n "$CFG_SUDO" ]; then
+  DIR_OWNER="$(stat -c '%u:%g' "$BACKEND_DIR" 2>/dev/null || true)"
+  if [ -n "$DIR_OWNER" ]; then
+    $CFG_SUDO chown "$DIR_OWNER" "$CONFIG_PATH" "$BACKUP_CONFIG" 2>/dev/null || true
+    echo "Permissão de dono de ${CONFIG_PATH} restaurada para o dono da pasta (${DIR_OWNER})."
+  fi
+fi
 
 echo
 echo "--- Atualizando arquivos da aplicação ---"

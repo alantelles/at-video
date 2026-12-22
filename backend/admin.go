@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -57,14 +58,29 @@ func (s *Server) saveConfigLocked() error {
 	}
 	data = append(data, '\n')
 	tmpPath := s.configPath + ".tmp"
-	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+	mode := os.FileMode(0o600)
+	var origUID, origGID int
+	hasOrigStat := false
+	if info, err := os.Stat(s.configPath); err == nil {
+		mode = info.Mode().Perm()
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			origUID = int(st.Uid)
+			origGID = int(st.Gid)
+			hasOrigStat = true
+		}
+	}
+	if err := os.WriteFile(tmpPath, data, mode); err != nil {
 		return err
 	}
+	if hasOrigStat {
+		_ = os.Chown(tmpPath, origUID, origGID)
+	}
+	_ = os.Chmod(tmpPath, mode)
 	if err := os.Rename(tmpPath, s.configPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
-	return os.Chmod(s.configPath, 0o600)
+	return nil
 }
 
 func (s *Server) filterValidCollectionsLocked(cols []string) []string {

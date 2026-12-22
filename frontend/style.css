@@ -1008,11 +1008,37 @@ body {
 
 @media (max-width: 640px) {
   .header {
-    padding: 0 16px;
+    height: auto;
+    min-height: 60px;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .header .brand {
+    font-size: 1.2rem;
+    white-space: nowrap;
+  }
+
+  .header-right {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .header-right .user-badge {
+    font-size: 0.82rem;
+    margin-right: auto;
+  }
+
+  .header-right .btn-secondary {
+    padding: 6px 10px;
+    font-size: 0.82rem;
+    white-space: nowrap;
   }
 
   .catalog-container {
-    padding: 84px 16px 32px;
+    padding: 112px 16px 32px;
   }
 
   .movies-grid {
