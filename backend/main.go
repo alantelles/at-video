@@ -734,17 +734,23 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		cached := s.catalog.Collections[colName]
-		items := make([]VideoItem, len(cached))
-		copy(items, cached)
+		var items []VideoItem
 		if !isAdmin(user) {
-			for i := range items {
-				items[i].BackupPath = ""
-				items[i].BackupSize = 0
-				items[i].ConversionError = ""
-				items[i].ConversionStatus = ""
-				items[i].ConversionProgress = nil
+			items = make([]VideoItem, 0, len(cached))
+			for _, it := range cached {
+				if it.Incompatible {
+					continue
+				}
+				it.BackupPath = ""
+				it.BackupSize = 0
+				it.ConversionError = ""
+				it.ConversionStatus = ""
+				it.ConversionProgress = nil
+				items = append(items, it)
 			}
 		} else {
+			items = make([]VideoItem, len(cached))
+			copy(items, cached)
 			for i := range items {
 				if p, ok := s.getConversionProgress(items[i].Path); ok {
 					pCopy := p

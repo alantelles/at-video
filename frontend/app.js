@@ -1736,6 +1736,12 @@ function renderActiveCollection() {
     return;
   }
 
+  filtered = [...filtered].sort((a, b) => {
+    const nameA = (a.title || getFileNameFromMediaPath(a.path)).trim();
+    const nameB = (b.title || getFileNameFromMediaPath(b.path)).trim();
+    return nameA.localeCompare(nameB, "pt-BR", { sensitivity: "base", numeric: true });
+  });
+
   const grid = document.createElement("div");
   grid.className = "movies-grid";
   for (const item of filtered) {
