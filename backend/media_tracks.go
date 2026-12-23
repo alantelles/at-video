@@ -419,6 +419,13 @@ func (s *Server) handleMediaTracks(w http.ResponseWriter, r *http.Request) {
 		videoCodec, duration, audioTracks, embSubs := parseTracksFromProbe(probe)
 		resp.VideoCodec = videoCodec
 		resp.Duration = duration
+		if duration > 0 {
+			s.updateCatalogItem(rawPath, func(it *VideoItem) {
+				if it.Duration == 0 {
+					it.Duration = duration
+				}
+			})
+		}
 		if audioTracks != nil {
 			resp.AudioTracks = audioTracks
 		}

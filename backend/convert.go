@@ -191,8 +191,11 @@ func (s *Server) probeCompatibilityForItem(item *VideoItem) {
 		item.Incompatible = !browserVideoExts[ext]
 		return
 	}
-	vcodec, _, _, _ := parseTracksFromProbe(probe)
+	vcodec, dur, _, _ := parseTracksFromProbe(probe)
 	item.VideoCodec = vcodec
+	if dur > 0 {
+		item.Duration = dur
+	}
 	item.Incompatible = !isBrowserCompatible(ext, vcodec)
 }
 

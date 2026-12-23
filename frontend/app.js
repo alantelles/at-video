@@ -726,8 +726,13 @@ function renderDetailContent(item, collectionName) {
   detailTitle.textContent = item.title;
   detailPoster.innerHTML = "";
 
-  if (item.year) {
-    detailYear.textContent = item.year;
+  const detailMetaParts = [];
+  if (item.year) detailMetaParts.push(String(item.year));
+  const detailUserSt = getUserState(item.path);
+  const detailDurSec = Number(item.duration || (detailUserSt && detailUserSt.duration) || 0);
+  if (detailDurSec > 0) detailMetaParts.push(formatMovieDuration(detailDurSec));
+  if (detailMetaParts.length > 0) {
+    detailYear.textContent = detailMetaParts.join(" · ");
     detailYear.classList.remove("hidden");
   } else {
     detailYear.classList.add("hidden");
@@ -1863,7 +1868,34 @@ function createCard(item, collectionName) {
 
   card.appendChild(poster);
   card.appendChild(title);
+
+  const metaParts = [];
+  if (item.year) {
+    metaParts.push(String(item.year));
+  }
+  const durSeconds = Number(item.duration || (userSt && userSt.duration) || 0);
+  if (durSeconds > 0) {
+    metaParts.push(formatMovieDuration(durSeconds));
+  }
+  if (metaParts.length > 0) {
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    meta.textContent = metaParts.join(" · ");
+    card.appendChild(meta);
+  }
   return card;
+}
+
+function formatMovieDuration(totalSeconds) {
+  const sec = Math.max(0, Math.round(Number(totalSeconds || 0)));
+  if (!sec) return "";
+  const totalMinutes = Math.round(sec / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) {
+    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+  }
+  return `${Math.max(1, totalMinutes)}m`;
 }
 
 const INDEX_LETTERS = [

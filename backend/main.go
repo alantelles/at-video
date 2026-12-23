@@ -101,6 +101,7 @@ type VideoItem struct {
 	Backdrop         string  `json:"backdrop,omitempty"`
 	MetaChecked      bool    `json:"meta_checked,omitempty"`
 	VideoCodec       string  `json:"video_codec,omitempty"`
+	Duration         float64 `json:"duration,omitempty"`
 	Incompatible     bool    `json:"incompatible,omitempty"`
 	ConversionStatus string  `json:"conversion_status,omitempty"` // "", "running", "done", "failed"
 	ConversionError  string  `json:"conversion_error,omitempty"`
@@ -367,13 +368,14 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 					items[i].Cover = prev.Cover
 				}
 				items[i].VideoCodec = prev.VideoCodec
+				items[i].Duration = prev.Duration
 				items[i].Incompatible = prev.Incompatible
 				items[i].ConversionStatus = prev.ConversionStatus
 				items[i].ConversionError = prev.ConversionError
 				items[i].BackupPath = prev.BackupPath
 				items[i].BackupSize = prev.BackupSize
 			}
-			if items[i].VideoCodec == "" {
+			if items[i].VideoCodec == "" || (items[i].Duration == 0 && items[i].VideoCodec != "avi") {
 				s.probeCompatibilityForItem(&items[i])
 				colProbed++
 			}
