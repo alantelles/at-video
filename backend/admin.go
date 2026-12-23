@@ -322,6 +322,9 @@ func (s *Server) handleAdminUserByName(w http.ResponseWriter, r *http.Request) {
 		s.cfgMu.Unlock()
 
 		s.syncSessionsForUser(targetName, &updated)
+		if newUsername != targetName {
+			s.renameUserState(targetName, newUsername)
+		}
 		writeJSON(w, http.StatusOK, toPublicUser(updated))
 
 	case http.MethodDelete:
@@ -357,6 +360,7 @@ func (s *Server) handleAdminUserByName(w http.ResponseWriter, r *http.Request) {
 		s.cfgMu.Unlock()
 
 		s.syncSessionsForUser(targetName, nil)
+		s.deleteUserState(targetName)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 
 	default:

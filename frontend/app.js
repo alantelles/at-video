@@ -63,6 +63,7 @@ let adminCollections = [];
 let adminCollectionDetails = [];
 let adminUsers = [];
 let availableProfiles = [];
+let userStates = {};
 let editingUsername = null;
 let editingCollectionName = null;
 
@@ -80,6 +81,9 @@ const detailTitle = document.getElementById("detail-title");
 const detailOverview = document.getElementById("detail-overview");
 const backBtn = document.getElementById("back-btn");
 const playBtn = document.getElementById("play-btn");
+const restartBtn = document.getElementById("restart-btn");
+const likeBtn = document.getElementById("like-btn");
+const watchedBtn = document.getElementById("watched-btn");
 const convertMediaBtn = document.getElementById("convert-media-btn");
 const deleteBackupBtn = document.getElementById("delete-backup-btn");
 const detailConvertStatus = document.getElementById("detail-convert-status");
@@ -319,6 +323,7 @@ async function showLogin(forceProfiles = false) {
   currentUsername = "";
   currentRole = "viewer";
   currentCollections = [];
+  userStates = {};
   activeCollectionName = "";
   activeLetter = "A";
   catalogSearchQuery = "";
@@ -549,6 +554,138 @@ function updateDetailConversionUI(item) {
   }
 }
 
+const RESUME_END_THRESHOLD_SECONDS = 180; // 3 minutos
+let progressSaveTimer = null;
+let lastProgressSaveAt = 0;
+
+function getUserState(path) {
+  if (!path) return null;
+  return userStates[path] || null;
+}
+
+function canResumeState(state) {
+  if (!state) return false;
+  const pos = Number(state.position || 0);
+  const dur = Number(state.duration || 0);
+  return pos > 0 && dur > 0 && (dur - pos) > RESUME_END_THRESHOLD_SECONDS;
+}
+
+function formatResumeClock(totalSec) {
+  return formatClockTime(totalSec);
+}
+
+async function updateUserState(payload, { keepalive = false } = {}) {
+  if (!payload || !payload.path) return null;
+  try {
+    const resp = await fetch("/api/user/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      keepalive,
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) return null;
+    const st = await resp.json().catch(() => null);
+    if (st) {
+      if (Number(st.position || 0) === 0 && !st.watched && !st.liked) {
+        delete userStates[payload.path];
+      } else {
+        userStates[payload.path] = st;
+      }
+      return st;
+    }
+  } catch {
+    // Falha silenciosa ao persistir estado.
+  }
+  return null;
+}
+
+function updateDetailUserStateUI(item) {
+  if (!item) return;
+  const st = getUserState(item.path);
+  const resumable = canResumeState(st);
+
+  if (resumable) {
+    playBtn.textContent = `▶ Continuar de ${formatResumeClock(st.position)}`;
+    restartBtn.classList.remove("hidden");
+  } else {
+    playBtn.textContent = "▶ Assistir";
+    restartBtn.classList.add("hidden");
+  }
+
+  const liked = Boolean(st && st.liked);
+  likeBtn.setAttribute("aria-pressed", liked ? "true" : "false");
+  likeBtn.textContent = liked ? "♥ Gostei" : "♡ Gostei";
+  likeBtn.classList.toggle("is-active", liked);
+  likeBtn.classList.toggle("is-liked", liked);
+
+  const watched = Boolean(st && st.watched);
+  watchedBtn.setAttribute("aria-pressed", watched ? "true" : "false");
+  watchedBtn.textContent = watched ? "✓ Assistido" : "Marcar assistido";
+  watchedBtn.classList.toggle("is-active", watched);
+  watchedBtn.classList.toggle("is-watched", watched);
+}
+
+function saveCurrentPlaybackProgress({ force = false, keepalive = false, finished = false } = {}) {
+  if (!currentPlayerItem) return;
+  const dur = getEffectiveDuration();
+  if (!dur || !Number.isFinite(dur) || dur <= 0) return;
+  const cur = finished ? dur : Math.min(dur, getEffectiveCurrentTime());
+  const nearEnd = (dur - cur) <= RESUME_END_THRESHOLD_SECONDS;
+
+  if (!finished && !nearEnd && cur < 5) {
+    return;
+  }
+
+  const now = Date.now();
+  if (!force && now - lastProgressSaveAt < 10000) {
+    return;
+  }
+  lastProgressSaveAt = now;
+
+  // Atualiza cache local imediatamente para refletir ao fechar o player
+  const existing = userStates[currentPlayerItem.path] || {};
+  if (finished || nearEnd) {
+    userStates[currentPlayerItem.path] = {
+      ...existing,
+      position: 0,
+      duration: dur,
+      watched: true,
+    };
+  } else {
+    userStates[currentPlayerItem.path] = {
+      ...existing,
+      position: cur,
+      duration: dur,
+    };
+  }
+
+  updateUserState(
+    {
+      path: currentPlayerItem.path,
+      position: cur,
+      duration: dur,
+    },
+    { keepalive }
+  );
+}
+
+function stopProgressSaveTimer() {
+  if (progressSaveTimer) {
+    clearInterval(progressSaveTimer);
+    progressSaveTimer = null;
+  }
+}
+
+function startProgressSaveTimer() {
+  stopProgressSaveTimer();
+  progressSaveTimer = setInterval(() => {
+    if (currentPlayerItem && !videoPlayer.paused) {
+      saveCurrentPlaybackProgress({ force: true });
+    }
+  }, 10000);
+}
+
 function renderDetailContent(item, collectionName) {
   selectedItem = item;
   selectedCollectionName = collectionName || "";
@@ -578,6 +715,7 @@ function renderDetailContent(item, collectionName) {
   }
 
   searchMetaBtn.classList.toggle("hidden", !(tmdbEnabled && isAdminUser()));
+  updateDetailUserStateUI(item);
   updateDetailConversionUI(item);
 
   const bgImage = item.backdrop || item.cover || "";
@@ -1222,25 +1360,47 @@ subtitleTrackSelect.addEventListener("change", () => {
   applySelectedSubtitle(subtitleTrackSelect.value);
 });
 
-function openPlayer(item) {
+function openPlayer(item, startAt = 0) {
   tracksRequestSeq += 1;
   const seq = tracksRequestSeq;
   currentPlayerItem = item;
+  lastProgressSaveAt = 0;
   resetPlayerTrackControls();
 
   playerTitle.textContent = item.title;
   hidePlayerError();
   videoPlayer.src = item.path;
+  if (startAt > 0) {
+    videoPlayer.addEventListener(
+      "loadedmetadata",
+      () => {
+        if (currentPlayerItem !== item) return;
+        const dur = getEffectiveDuration();
+        const clamped = dur > 0 ? Math.min(Math.max(0, startAt), Math.max(0, dur - 1)) : startAt;
+        if (clamped > 0) {
+          videoPlayer.currentTime = clamped;
+          streamSeekRange.value = String(Math.floor(clamped));
+          streamTimeCurrent.textContent = formatClockTime(clamped);
+        }
+      },
+      { once: true }
+    );
+  }
   playerModal.classList.remove("hidden");
   videoPlayer.play().catch(() => {
     // Autoplay pode ser bloqueado pelo navegador até interação adicional.
   });
   requestVideoFullscreen();
   showPlayerControls();
+  startProgressSaveTimer();
   loadTracksForItem(item, seq);
 }
 
 function closePlayer() {
+  stopProgressSaveTimer();
+  if (currentPlayerItem) {
+    saveCurrentPlaybackProgress({ force: true, keepalive: true });
+  }
   tracksRequestSeq += 1;
   currentPlayerItem = null;
   clearPlayerIdleTimer();
@@ -1258,7 +1418,29 @@ function closePlayer() {
   videoPlayer.removeAttribute("src");
   videoPlayer.load();
   hidePlayerError();
+  if (selectedItem) {
+    updateDetailUserStateUI(selectedItem);
+  }
+  renderActiveCollection();
 }
+
+videoPlayer.addEventListener("pause", () => {
+  if (currentPlayerItem && !videoPlayer.ended) {
+    saveCurrentPlaybackProgress({ force: true });
+  }
+});
+
+videoPlayer.addEventListener("ended", () => {
+  if (currentPlayerItem) {
+    saveCurrentPlaybackProgress({ force: true, finished: true });
+  }
+});
+
+window.addEventListener("beforeunload", () => {
+  if (currentPlayerItem) {
+    saveCurrentPlaybackProgress({ force: true, keepalive: true });
+  }
+});
 
 videoPlayer.addEventListener("error", () => {
   if (videoPlayer.getAttribute("src")) {
@@ -1316,7 +1498,39 @@ async function runTMDBSearch(query, year, clean) {
       const info = document.createElement("div");
       info.className = "tmdb-result-info";
 
-      const title = document.createElement("div");
+      const userSt = getUserState(item.path);
+  if (userSt && (userSt.watched || userSt.liked)) {
+    const userBadges = document.createElement("div");
+    userBadges.className = "card-user-badges";
+    if (userSt.liked) {
+      const likedBadge = document.createElement("span");
+      likedBadge.className = "card-user-badge is-liked";
+      likedBadge.title = "Gostei";
+      likedBadge.textContent = "♥";
+      userBadges.appendChild(likedBadge);
+    }
+    if (userSt.watched) {
+      const watchedBadge = document.createElement("span");
+      watchedBadge.className = "card-user-badge is-watched";
+      watchedBadge.title = "Assistido";
+      watchedBadge.textContent = "✓";
+      userBadges.appendChild(watchedBadge);
+    }
+    poster.appendChild(userBadges);
+  }
+
+  if (canResumeState(userSt)) {
+    const pct = Math.max(2, Math.min(100, (Number(userSt.position) / Number(userSt.duration)) * 100));
+    const track = document.createElement("div");
+    track.className = "card-progress-track";
+    const fill = document.createElement("div");
+    fill.className = "card-progress-fill";
+    fill.style.width = `${pct.toFixed(1)}%`;
+    track.appendChild(fill);
+    poster.appendChild(track);
+  }
+
+  const title = document.createElement("div");
       title.className = "tmdb-result-title";
       title.textContent = res.year ? `${res.title} (${res.year})` : res.title;
       info.appendChild(title);
@@ -1426,8 +1640,48 @@ tmdbSearchForm.addEventListener("submit", (event) => {
 
 backBtn.addEventListener("click", closeDetail);
 playBtn.addEventListener("click", () => {
-  if (selectedItem) {
-    openPlayer(selectedItem);
+  if (!selectedItem) return;
+  const st = getUserState(selectedItem.path);
+  const startAt = canResumeState(st) ? Number(st.position) : 0;
+  openPlayer(selectedItem, startAt);
+});
+
+restartBtn.addEventListener("click", () => {
+  if (!selectedItem) return;
+  openPlayer(selectedItem, 0);
+});
+
+likeBtn.addEventListener("click", async () => {
+  if (!selectedItem) return;
+  const item = selectedItem;
+  const st = getUserState(item.path);
+  const nextLiked = !(st && st.liked);
+  likeBtn.disabled = true;
+  try {
+    await updateUserState({ path: item.path, liked: nextLiked });
+    if (selectedItem === item) {
+      updateDetailUserStateUI(item);
+    }
+    renderActiveCollection();
+  } finally {
+    likeBtn.disabled = false;
+  }
+});
+
+watchedBtn.addEventListener("click", async () => {
+  if (!selectedItem) return;
+  const item = selectedItem;
+  const st = getUserState(item.path);
+  const nextWatched = !(st && st.watched);
+  watchedBtn.disabled = true;
+  try {
+    await updateUserState({ path: item.path, watched: nextWatched });
+    if (selectedItem === item) {
+      updateDetailUserStateUI(item);
+    }
+    renderActiveCollection();
+  } finally {
+    watchedBtn.disabled = false;
   }
 });
 
@@ -1568,6 +1822,38 @@ function createCard(item, collectionName) {
       badge.textContent = badgeText;
       poster.appendChild(badge);
     }
+  }
+
+  const userSt = getUserState(item.path);
+  if (userSt && (userSt.watched || userSt.liked)) {
+    const userBadges = document.createElement("div");
+    userBadges.className = "card-user-badges";
+    if (userSt.liked) {
+      const likedBadge = document.createElement("span");
+      likedBadge.className = "card-user-badge is-liked";
+      likedBadge.title = "Gostei";
+      likedBadge.textContent = "♥";
+      userBadges.appendChild(likedBadge);
+    }
+    if (userSt.watched) {
+      const watchedBadge = document.createElement("span");
+      watchedBadge.className = "card-user-badge is-watched";
+      watchedBadge.title = "Assistido";
+      watchedBadge.textContent = "✓";
+      userBadges.appendChild(watchedBadge);
+    }
+    poster.appendChild(userBadges);
+  }
+
+  if (canResumeState(userSt)) {
+    const pct = Math.max(2, Math.min(100, (Number(userSt.position) / Number(userSt.duration)) * 100));
+    const track = document.createElement("div");
+    track.className = "card-progress-track";
+    const fill = document.createElement("div");
+    fill.className = "card-progress-fill";
+    fill.style.width = `${pct.toFixed(1)}%`;
+    track.appendChild(fill);
+    poster.appendChild(track);
   }
 
   const title = document.createElement("div");
@@ -1798,6 +2084,7 @@ function renderTabs() {
 
 function renderCatalog(data) {
   tmdbEnabled = Boolean(data.tmdb_enabled);
+  userStates = data.user_states && typeof data.user_states === "object" ? data.user_states : {};
   enrichBtn.classList.toggle("hidden", !(tmdbEnabled && isAdminUser()));
   currentCollections = Array.isArray(data.collections) ? data.collections : [];
   collectionTabsEl.innerHTML = "";

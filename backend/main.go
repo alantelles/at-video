@@ -112,11 +112,12 @@ type Collection struct {
 }
 
 type CatalogResponse struct {
-	Username    string       `json:"username"`
-	Role        string       `json:"role"`
-	UpdatedAt   string       `json:"updated_at,omitempty"`
-	TMDBEnabled bool         `json:"tmdb_enabled"`
-	Collections []Collection `json:"collections"`
+	Username    string                    `json:"username"`
+	Role        string                    `json:"role"`
+	UpdatedAt   string                    `json:"updated_at,omitempty"`
+	TMDBEnabled bool                      `json:"tmdb_enabled"`
+	Collections []Collection              `json:"collections"`
+	UserStates  map[string]UserMediaState `json:"user_states,omitempty"`
 }
 
 type CatalogCacheFile struct {
@@ -143,6 +144,10 @@ type Server struct {
 	sessionsMu   sync.RWMutex
 	sessionsPath string
 	sessions     map[string]SessionEntry
+
+	userStateMu   sync.RWMutex
+	userStatePath string
+	userState     map[string]map[string]UserMediaState
 
 	catalogMu sync.RWMutex
 	catalog   CatalogCacheFile
@@ -260,6 +265,8 @@ func newServer(cfg Config, frontendRoot, cachePath string, collections map[strin
 		collectionOrder: order,
 		sessionsPath:    filepath.Join(filepath.Dir(cachePath), "sessions.json"),
 		sessions:        make(map[string]SessionEntry),
+		userStatePath:   filepath.Join(filepath.Dir(cachePath), "user-state.json"),
+		userState:       make(map[string]map[string]UserMediaState),
 		catalog: CatalogCacheFile{
 			Collections: make(map[string][]VideoItem),
 		},
@@ -773,6 +780,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 		UpdatedAt:   updatedAt,
 		TMDBEnabled: s.tmdb != nil,
 		Collections: collections,
+		UserStates:  s.getUserStatesCopy(user.Username),
 	})
 }
 
@@ -940,6 +948,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/logout", s.handleLogout)
 	mux.HandleFunc("/api/profiles", s.handleProfiles)
 	mux.HandleFunc("/api/profiles/select", s.handleProfileSelect)
+	mux.HandleFunc("/api/user/state", s.handleUserState)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/rescan", s.handleRescan)
 	mux.HandleFunc("/api/admin/users", s.handleAdminUsers)
@@ -1010,6 +1019,7 @@ func main() {
 		if !*doRescan {
 			srv.initCatalog()
 	srv.loadSessions()
+	srv.loadUserState()
 		}
 		checked, extracted, skipped, failed := srv.extractAllSubtitles(strings.TrimSpace(*subCollection))
 		log.Printf("Extração de legendas concluída: %d vídeo(s), %d extraída(s), %d já em cache, %d erro(s).", checked, extracted, skipped, failed)
@@ -1018,6 +1028,7 @@ func main() {
 
 	srv.initCatalog()
 	srv.loadSessions()
+	srv.loadUserState()
 
 	addr := ":" + cfg.Port
 	log.Printf("AT Video iniciado em http://localhost%s", addr)
