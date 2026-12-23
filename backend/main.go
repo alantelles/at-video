@@ -22,6 +22,8 @@ import (
 
 const sessionCookieName = "session_token"
 
+var appDisplayName = "AT Video"
+
 var (
 	videoExts = map[string]bool{
 		".mp4":  true,
@@ -72,6 +74,7 @@ type User struct {
 	Username       string   `json:"username"`
 	Password       string   `json:"password"`
 	Role           string   `json:"role"`
+	Theme          string   `json:"theme,omitempty"`
 	ShowInProfiles bool     `json:"show_in_profiles,omitempty"`
 	Collections    []string `json:"collections"`
 }
@@ -114,6 +117,7 @@ type Collection struct {
 type CatalogResponse struct {
 	Username    string                    `json:"username"`
 	Role        string                    `json:"role"`
+	Theme       string                    `json:"theme,omitempty"`
 	UpdatedAt   string                    `json:"updated_at,omitempty"`
 	TMDBEnabled bool                      `json:"tmdb_enabled"`
 	Collections []Collection              `json:"collections"`
@@ -777,6 +781,7 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, CatalogResponse{
 		Username:    user.Username,
 		Role:        normalizeRole(user.Role),
+		Theme:       normalizeTheme(user.Theme),
 		UpdatedAt:   updatedAt,
 		TMDBEnabled: s.tmdb != nil,
 		Collections: collections,
@@ -949,6 +954,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/api/profiles", s.handleProfiles)
 	mux.HandleFunc("/api/profiles/select", s.handleProfileSelect)
 	mux.HandleFunc("/api/user/state", s.handleUserState)
+	mux.HandleFunc("/api/user/theme", s.handleUserTheme)
 	mux.HandleFunc("/api/catalog", s.handleCatalog)
 	mux.HandleFunc("/api/rescan", s.handleRescan)
 	mux.HandleFunc("/api/admin/users", s.handleAdminUsers)
@@ -1031,7 +1037,7 @@ func main() {
 	srv.loadUserState()
 
 	addr := ":" + cfg.Port
-	log.Printf("AT Video iniciado em http://localhost%s", addr)
+	log.Printf("%s iniciado em http://localhost%s", appDisplayName, addr)
 	log.Printf("Frontend root: %s", frontendRoot)
 	log.Printf("Metadata dir: %s (TMDB ativo: %v)", metadataDir, srv.tmdb != nil)
 	log.Printf("Coleções carregadas (%d): %s", len(order), strings.Join(order, ", "))

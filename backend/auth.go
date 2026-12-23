@@ -23,6 +23,7 @@ type SessionEntry struct {
 
 type PublicProfile struct {
 	Username   string `json:"username"`
+	Theme      string `json:"theme,omitempty"`
 	HasSession bool   `json:"has_session"`
 }
 
@@ -259,21 +260,29 @@ func (s *Server) handleProfiles(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.cfgMu.RLock()
-	names := make([]string, 0, len(s.cfg.Users))
+	type profileEntry struct {
+		name  string
+		theme string
+	}
+	entries := make([]profileEntry, 0, len(s.cfg.Users))
 	for i := range s.cfg.Users {
 		u := &s.cfg.Users[i]
 		if isAdmin(*u) || !u.ShowInProfiles {
 			continue
 		}
-		names = append(names, u.Username)
+		entries = append(entries, profileEntry{
+			name:  u.Username,
+			theme: normalizeTheme(u.Theme),
+		})
 	}
 	s.cfgMu.RUnlock()
 
-	profiles := make([]PublicProfile, 0, len(names))
-	for _, name := range names {
-		_, _, hasSession := s.findDeviceProfileSession(r, name)
+	profiles := make([]PublicProfile, 0, len(entries))
+	for _, entry := range entries {
+		_, _, hasSession := s.findDeviceProfileSession(r, entry.name)
 		profiles = append(profiles, PublicProfile{
-			Username:   name,
+			Username:   entry.name,
+			Theme:      entry.theme,
 			HasSession: hasSession,
 		})
 	}
@@ -309,5 +318,6 @@ func (s *Server) handleProfileSelect(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{
 		"username": entry.User.Username,
 		"role":     normalizeRole(entry.User.Role),
+		"theme":    normalizeTheme(entry.User.Theme),
 	})
 }

@@ -10,7 +10,7 @@
   <!-- Tela de Login / Seleção de Perfil -->
   <main id="login-view" class="login-container hidden">
     <section id="profiles-picker" class="profiles-section hidden" aria-label="Selecionar perfil">
-      <h1 class="brand login-brand">AT VIDEO</h1>
+      <h1 class="brand login-brand">AT Video</h1>
       <h2 class="profiles-title">Quem está assistindo?</h2>
       <div id="profiles-grid" class="profiles-grid"></div>
       <p id="profiles-error" class="error-msg hidden"></p>
@@ -18,7 +18,7 @@
     </section>
 
     <div id="login-card" class="login-card">
-      <h1 class="brand login-brand">AT VIDEO</h1>
+      <h1 class="brand login-brand">AT Video</h1>
       <p id="login-subtitle" class="login-subtitle hidden"></p>
       <form id="login-form">
         <label for="username">Usuário</label>
@@ -38,10 +38,19 @@
   <div id="app-view" class="hidden">
     <header class="header">
       <div class="header-left">
-        <span class="brand">AT VIDEO</span>
+        <span class="brand">AT Video</span>
       </div>
       <div class="header-right">
         <span id="current-user" class="user-badge"></span>
+        <select id="theme-select" class="theme-select" aria-label="Tema da interface" title="Tema do perfil">
+          <option value="dark">Preto</option>
+          <option value="light">Claro</option>
+          <option value="blue">Azul</option>
+          <option value="green">Verde</option>
+          <option value="dark-blue">Azul-escuro</option>
+          <option value="light-blue">Azul-claro</option>
+          <option value="gold-copper">Dourado-cobre</option>
+        </select>
         <button id="switch-profile-btn" class="btn-secondary hidden" type="button" title="Voltar para seleção de perfis sem encerrar sua sessão">Trocar perfil</button>
         <button id="enrich-btn" class="btn-secondary hidden" type="button" title="Buscar sinopses e capas faltantes no TMDB">Buscar dados</button>
         <button id="rescan-btn" class="btn-secondary hidden" type="button" title="Reescanear coleções no disco">Atualizar</button>
@@ -131,6 +140,17 @@
             <label for="profile-password">Nova senha (opcional)</label>
             <input id="profile-password" type="password" autocomplete="new-password" placeholder="Manter senha atual">
 
+            <label for="profile-theme">Tema</label>
+            <select id="profile-theme">
+              <option value="dark">Preto (padrão)</option>
+              <option value="light">Claro</option>
+              <option value="blue">Azul</option>
+              <option value="green">Verde</option>
+              <option value="dark-blue">Azul-escuro</option>
+              <option value="light-blue">Azul-claro</option>
+              <option value="gold-copper">Dourado-cobre</option>
+            </select>
+
             <button type="submit" class="btn-primary">Salvar perfil</button>
           </form>
         </section>
@@ -154,6 +174,17 @@
             <select id="user-form-role">
               <option value="viewer">viewer (apenas assistir)</option>
               <option value="admin">admin (controle total)</option>
+            </select>
+
+            <label for="user-form-theme">Tema</label>
+            <select id="user-form-theme">
+              <option value="dark">Preto (padrão)</option>
+              <option value="light">Claro</option>
+              <option value="blue">Azul</option>
+              <option value="green">Verde</option>
+              <option value="dark-blue">Azul-escuro</option>
+              <option value="light-blue">Azul-claro</option>
+              <option value="gold-copper">Dourado-cobre</option>
             </select>
 
             <label class="admin-checkbox admin-profile-toggle">

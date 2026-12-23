@@ -228,3 +228,73 @@ func (s *Server) handleUserState(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
 	}
 }
+
+var allowedThemes = map[string]bool{
+	"dark":        true,
+	"light":       true,
+	"blue":        true,
+	"green":       true,
+	"dark-blue":   true,
+	"light-blue":  true,
+	"gold-copper": true,
+}
+
+func normalizeTheme(theme string) string {
+	t := strings.ToLower(strings.TrimSpace(theme))
+	if allowedThemes[t] {
+		return t
+	}
+	return "dark"
+}
+
+type UserThemeRequest struct {
+	Theme string `json:"theme"`
+}
+
+func (s *Server) handleUserTheme(w http.ResponseWriter, r *http.Request) {
+	user, _, ok := s.getSessionUser(r)
+	if !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "Não autenticado"})
+		return
+	}
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "Método não permitido"})
+		return
+	}
+
+	var req UserThemeRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "JSON inválido"})
+		return
+	}
+
+	theme := normalizeTheme(req.Theme)
+
+	s.cfgMu.Lock()
+	idx := -1
+	for i := range s.cfg.Users {
+		if s.cfg.Users[i].Username == user.Username {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		s.cfgMu.Unlock()
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Usuário não encontrado"})
+		return
+	}
+	prev := s.cfg.Users[idx]
+	updated := prev
+	updated.Theme = theme
+	s.cfg.Users[idx] = updated
+	if err := s.saveConfigLocked(); err != nil {
+		s.cfg.Users[idx] = prev
+		s.cfgMu.Unlock()
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Falha ao salvar configuração: " + err.Error()})
+		return
+	}
+	s.cfgMu.Unlock()
+
+	s.syncSessionsForUser(user.Username, &updated)
+	writeJSON(w, http.StatusOK, map[string]string{"theme": theme})
+}

@@ -136,3 +136,80 @@ func TestUserStateProgressLikeWatchedAndPersistence(t *testing.T) {
 		t.Fatalf("expected empty state map after clearing all flags, got %+v", states)
 	}
 }
+
+func TestUserThemePerProfile(t *testing.T) {
+	if got := normalizeTheme(""); got != "dark" {
+		t.Fatalf("expected default theme dark, got %q", got)
+	}
+	if got := normalizeTheme("invalid"); got != "dark" {
+		t.Fatalf("expected fallback theme dark, got %q", got)
+	}
+	if got := normalizeTheme("Gold-Copper"); got != "gold-copper" {
+		t.Fatalf("expected gold-copper, got %q", got)
+	}
+
+	srv, _, _ := setupTestServer(t)
+	srv.configPath = filepath.Join(t.TempDir(), "config.json")
+	handler := srv.routes()
+	adminResp := doLogin(t, handler, "admin", "123", "")
+	adminCookie := findCookie(adminResp.Cookies(), sessionCookieName)
+	kidsResp := doLogin(t, handler, "kids", "123", "")
+	kidsCookie := findCookie(kidsResp.Cookies(), sessionCookieName)
+
+	// Unauthorized returns 401
+	req := httptest.NewRequest(http.MethodPut, "/api/user/theme", bytes.NewReader([]byte(`{"theme":"blue"}`)))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+
+	// Kids updates own theme to gold-copper
+	req = httptest.NewRequest(http.MethodPut, "/api/user/theme", bytes.NewReader([]byte(`{"theme":"gold-copper"}`)))
+	req.AddCookie(kidsCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Kids sees gold-copper in /api/catalog
+	req = httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
+	req.AddCookie(kidsCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var kidsCat CatalogResponse
+	if err := json.NewDecoder(rec.Body).Decode(&kidsCat); err != nil {
+		t.Fatalf("decode kids catalog: %v", err)
+	}
+	if kidsCat.Theme != "gold-copper" {
+		t.Fatalf("expected kids theme gold-copper, got %q", kidsCat.Theme)
+	}
+
+	// Admin still has default dark theme
+	req = httptest.NewRequest(http.MethodGet, "/api/catalog", nil)
+	req.AddCookie(adminCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var adminCat CatalogResponse
+	if err := json.NewDecoder(rec.Body).Decode(&adminCat); err != nil {
+		t.Fatalf("decode admin catalog: %v", err)
+	}
+	if adminCat.Theme != "dark" {
+		t.Fatalf("expected admin theme dark, got %q", adminCat.Theme)
+	}
+
+	// Invalid theme falls back to dark
+	req = httptest.NewRequest(http.MethodPut, "/api/user/theme", bytes.NewReader([]byte(`{"theme":"unknown"}`)))
+	req.AddCookie(kidsCookie)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	var resp map[string]string
+	_ = json.NewDecoder(rec.Body).Decode(&resp)
+	if resp["theme"] != "dark" {
+		t.Fatalf("expected fallback dark, got %q", resp["theme"])
+	}
+}

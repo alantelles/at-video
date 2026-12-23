@@ -29,6 +29,8 @@ const adminFeedback = document.getElementById("admin-feedback");
 const profileForm = document.getElementById("profile-form");
 const profileUsernameInput = document.getElementById("profile-username");
 const profilePasswordInput = document.getElementById("profile-password");
+const profileThemeSelect = document.getElementById("profile-theme");
+const themeSelect = document.getElementById("theme-select");
 const adminNewUserBtn = document.getElementById("admin-new-user-btn");
 const adminUsersList = document.getElementById("admin-users-list");
 const userForm = document.getElementById("user-form");
@@ -36,6 +38,7 @@ const userFormTitle = document.getElementById("user-form-title");
 const userFormUsername = document.getElementById("user-form-username");
 const userFormPassword = document.getElementById("user-form-password");
 const userFormRole = document.getElementById("user-form-role");
+const userFormTheme = document.getElementById("user-form-theme");
 const userFormShowInProfiles = document.getElementById("user-form-show-in-profiles");
 const userFormProfileHint = document.getElementById("user-form-profile-hint");
 const userFormCollections = document.getElementById("user-form-collections");
@@ -52,6 +55,34 @@ const disableVideoTranscodeCheckbox = document.getElementById("disable-video-tra
 
 let currentUsername = "";
 let currentRole = "viewer";
+let currentTheme = "dark";
+
+const THEME_LABELS = {
+  dark: "Preto",
+  light: "Claro",
+  blue: "Azul",
+  green: "Verde",
+  "dark-blue": "Azul-escuro",
+  "light-blue": "Azul-claro",
+  "gold-copper": "Dourado-cobre",
+};
+
+function normalizeTheme(theme) {
+  const key = String(theme || "").trim().toLowerCase();
+  return Object.prototype.hasOwnProperty.call(THEME_LABELS, key) ? key : "dark";
+}
+
+function applyTheme(theme) {
+  const normalized = normalizeTheme(theme);
+  currentTheme = normalized;
+  document.documentElement.setAttribute("data-theme", normalized);
+  if (themeSelect && themeSelect.value !== normalized) {
+    themeSelect.value = normalized;
+  }
+  if (profileThemeSelect && profileThemeSelect.value !== normalized) {
+    profileThemeSelect.value = normalized;
+  }
+}
 let currentCollections = [];
 let activeCollectionName = "";
 let activeLetter = "A";
@@ -322,6 +353,7 @@ async function showLogin(forceProfiles = false) {
   catalogSearchClear.classList.add("hidden");
   currentUsername = "";
   currentRole = "viewer";
+  applyTheme("dark");
   currentCollections = [];
   userStates = {};
   activeCollectionName = "";
@@ -341,9 +373,10 @@ async function showLogin(forceProfiles = false) {
   }
 }
 
-function showApp(username, role) {
+function showApp(username, role, theme) {
   currentUsername = username || "";
   currentRole = role === "admin" ? "admin" : "viewer";
+  applyTheme(theme);
   currentUserEl.textContent = currentUsername;
   const admin = isAdminUser();
   rescanBtn.classList.toggle("hidden", !admin);
@@ -1498,39 +1531,7 @@ async function runTMDBSearch(query, year, clean) {
       const info = document.createElement("div");
       info.className = "tmdb-result-info";
 
-      const userSt = getUserState(item.path);
-  if (userSt && (userSt.watched || userSt.liked)) {
-    const userBadges = document.createElement("div");
-    userBadges.className = "card-user-badges";
-    if (userSt.liked) {
-      const likedBadge = document.createElement("span");
-      likedBadge.className = "card-user-badge is-liked";
-      likedBadge.title = "Gostei";
-      likedBadge.textContent = "♥";
-      userBadges.appendChild(likedBadge);
-    }
-    if (userSt.watched) {
-      const watchedBadge = document.createElement("span");
-      watchedBadge.className = "card-user-badge is-watched";
-      watchedBadge.title = "Assistido";
-      watchedBadge.textContent = "✓";
-      userBadges.appendChild(watchedBadge);
-    }
-    poster.appendChild(userBadges);
-  }
-
-  if (canResumeState(userSt)) {
-    const pct = Math.max(2, Math.min(100, (Number(userSt.position) / Number(userSt.duration)) * 100));
-    const track = document.createElement("div");
-    track.className = "card-progress-track";
-    const fill = document.createElement("div");
-    fill.className = "card-progress-fill";
-    fill.style.width = `${pct.toFixed(1)}%`;
-    track.appendChild(fill);
-    poster.appendChild(track);
-  }
-
-  const title = document.createElement("div");
+      const title = document.createElement("div");
       title.className = "tmdb-result-title";
       title.textContent = res.year ? `${res.title} (${res.year})` : res.title;
       info.appendChild(title);
@@ -2119,7 +2120,7 @@ async function loadCatalog() {
       throw new Error("Falha ao carregar catálogo");
     }
     const data = await response.json();
-    showApp(data.username, data.role);
+    showApp(data.username, data.role, data.theme);
     renderCatalog(data);
     if (!isAdminUser()) {
       fetchProfiles().then(updateSwitchProfileVisibility);
@@ -2284,6 +2285,7 @@ function openUserForm(user) {
     userFormPassword.required = false;
     userFormPassword.placeholder = "Deixe em branco para manter";
     userFormRole.value = user.role === "admin" ? "admin" : "viewer";
+    userFormTheme.value = normalizeTheme(user.theme);
     userFormShowInProfiles.checked = user.role !== "admin" && Boolean(user.show_in_profiles);
     renderCollectionCheckboxes(user.collections);
   } else {
@@ -2294,6 +2296,7 @@ function openUserForm(user) {
     userFormPassword.required = true;
     userFormPassword.placeholder = "Senha";
     userFormRole.value = "viewer";
+    userFormTheme.value = "dark";
     userFormShowInProfiles.checked = false;
     renderCollectionCheckboxes([]);
   }
@@ -2341,7 +2344,8 @@ function renderAdminUsers() {
     const list = Array.isArray(u.collections) && u.collections.length > 0
       ? u.collections.join(", ")
       : "nenhuma coleção";
-    cols.textContent = `Coleções: ${list}`;
+    const themeLabel = THEME_LABELS[normalizeTheme(u.theme)] || "Preto";
+    cols.textContent = `Coleções: ${list} · Tema: ${themeLabel}`;
     info.appendChild(cols);
 
     const actions = document.createElement("div");
@@ -2396,6 +2400,7 @@ async function loadAdminUsers() {
   currentUsername = data.current_username || currentUsername;
   currentUserEl.textContent = currentUsername;
   profileUsernameInput.value = currentUsername;
+  profileThemeSelect.value = currentTheme;
   profilePasswordInput.value = "";
   adminCollections = Array.isArray(data.collections) ? data.collections : [];
   adminUsers = Array.isArray(data.users) ? data.users : [];
@@ -2614,6 +2619,7 @@ profileForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const newUsername = profileUsernameInput.value.trim();
   const newPassword = profilePasswordInput.value;
+  const newTheme = normalizeTheme(profileThemeSelect.value);
   if (!newUsername) {
     setAdminFeedback("O nome de usuário não pode ficar vazio.", true);
     return;
@@ -2625,6 +2631,7 @@ profileForm.addEventListener("submit", async (event) => {
     body: JSON.stringify({
       username: newUsername,
       password: newPassword,
+      theme: newTheme,
     }),
   });
   const data = await resp.json().catch(() => ({}));
@@ -2634,16 +2641,42 @@ profileForm.addEventListener("submit", async (event) => {
   }
   currentUsername = data.username || newUsername;
   currentUserEl.textContent = currentUsername;
+  applyTheme(data.theme || newTheme);
   profilePasswordInput.value = "";
   setAdminFeedback("Perfil atualizado com sucesso.");
   await loadAdminUsers();
 });
+
+if (themeSelect) {
+  themeSelect.addEventListener("change", async () => {
+    const previousTheme = currentTheme;
+    const selectedTheme = normalizeTheme(themeSelect.value);
+    applyTheme(selectedTheme);
+    try {
+      const resp = await fetch("/api/user/theme", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ theme: selectedTheme }),
+      });
+      if (!resp.ok) {
+        applyTheme(previousTheme);
+        return;
+      }
+      const data = await resp.json().catch(() => ({}));
+      applyTheme(data.theme || selectedTheme);
+    } catch {
+      applyTheme(previousTheme);
+    }
+  });
+}
 
 userForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const username = userFormUsername.value.trim();
   const password = userFormPassword.value;
   const role = userFormRole.value;
+  const theme = normalizeTheme(userFormTheme.value);
   const show_in_profiles = role !== "admin" && userFormShowInProfiles.checked;
   const collections = Array.from(
     userFormCollections.querySelectorAll("input[type=checkbox]:checked")
@@ -2659,12 +2692,15 @@ userForm.addEventListener("submit", async (event) => {
     method,
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ username, password, role, show_in_profiles, collections }),
+    body: JSON.stringify({ username, password, role, theme, show_in_profiles, collections }),
   });
   const data = await resp.json().catch(() => ({}));
   if (!resp.ok) {
     setAdminFeedback(data.error || "Erro ao salvar usuário.", true);
     return;
+  }
+  if (isEdit && (editingUsername === currentUsername || data.username === currentUsername)) {
+    applyTheme(data.theme || theme);
   }
   closeUserForm();
   setAdminFeedback(isEdit ? "Usuário atualizado." : "Usuário criado.");

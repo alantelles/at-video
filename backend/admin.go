@@ -14,6 +14,7 @@ import (
 type PublicUser struct {
 	Username       string   `json:"username"`
 	Role           string   `json:"role"`
+	Theme          string   `json:"theme"`
 	ShowInProfiles bool     `json:"show_in_profiles"`
 	Collections    []string `json:"collections"`
 }
@@ -28,6 +29,7 @@ type AdminUserPayload struct {
 	Username       string   `json:"username"`
 	Password       string   `json:"password"`
 	Role           string   `json:"role"`
+	Theme          *string  `json:"theme,omitempty"`
 	ShowInProfiles *bool    `json:"show_in_profiles,omitempty"`
 	Collections    []string `json:"collections"`
 }
@@ -148,6 +150,7 @@ func toPublicUser(u User) PublicUser {
 	return PublicUser{
 		Username:       u.Username,
 		Role:           role,
+		Theme:          normalizeTheme(u.Theme),
 		ShowInProfiles: showInProfiles,
 		Collections:    cols,
 	}
@@ -195,6 +198,10 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		role := normalizeRole(req.Role)
+		theme := "dark"
+		if req.Theme != nil {
+			theme = normalizeTheme(*req.Theme)
+		}
 		showInProfiles := false
 		if req.ShowInProfiles != nil && role != "admin" {
 			showInProfiles = *req.ShowInProfiles
@@ -206,6 +213,7 @@ func (s *Server) handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 			Username:       username,
 			Password:       req.Password,
 			Role:           role,
+			Theme:          theme,
 			ShowInProfiles: showInProfiles,
 			Collections:    cols,
 		}
@@ -298,6 +306,9 @@ func (s *Server) handleAdminUserByName(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.ShowInProfiles != nil {
 			updated.ShowInProfiles = *req.ShowInProfiles
+		}
+		if req.Theme != nil {
+			updated.Theme = normalizeTheme(*req.Theme)
 		}
 		if isAdmin(updated) {
 			updated.ShowInProfiles = false

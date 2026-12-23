@@ -25,6 +25,7 @@ Variáveis de ambiente:
   SERVER_USER                (opcional) usuário SSH (padrão: usuário atual ou SSH config)
   REMOTE_INSTALL_DIR         (opcional) diretório da instalação no servidor
   AT_VIDEO_LOCATION          (opcional) alternativa para o diretório da instalação no servidor
+  AT_VIDEO_DISPLAY_NAME      (opcional) nome exibido na interface, título da aba e log (padrão: AT Video)
 EOF
       exit 0
       ;;
