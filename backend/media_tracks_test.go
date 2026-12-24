@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,5 +225,50 @@ func TestAdminSettingsDisableVideoTranscode(t *testing.T) {
 	}
 	if !tr.DisableVideoTranscode {
 		t.Fatalf("expected tracks response disable_video_transcode=true")
+	}
+}
+
+func TestPickThumbnailTimestampAndEnsureThumbnail(t *testing.T) {
+	if got := pickThumbnailTimestamp(0); got != 10.0 {
+		t.Fatalf("expected 10.0 for unknown duration, got %v", got)
+	}
+	if got := pickThumbnailTimestamp(6.0); got != 3.0 {
+		t.Fatalf("expected 3.0 for 6s video, got %v", got)
+	}
+	if got := pickThumbnailTimestamp(120.0); got != 12.0 {
+		t.Fatalf("expected 12.0 for 120s video, got %v", got)
+	}
+	if got := pickThumbnailTimestamp(9000.0); got != 600.0 {
+		t.Fatalf("expected cap 600.0 for long video, got %v", got)
+	}
+
+	srv, filmesRoot, _ := setupTestServer(t)
+	realVideo := filepath.Join(filmesRoot, "SemCapa.mp4")
+	cmd := exec.Command("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=3:size=320x180:rate=10", "-c:v", "libx264", realVideo)
+	if err := cmd.Run(); err != nil {
+		t.Skipf("ffmpeg unavailable for thumbnail test: %v", err)
+	}
+
+	// Não deve sobrescrever capa já existente
+	withCover := VideoItem{Title: "Com Capa", Path: "/media/filmes/SemCapa.mp4", Cover: "/metadata/123_poster.jpg", Duration: 3}
+	if srv.ensureThumbnailForItem(&withCover) {
+		t.Fatalf("expected existing cover not to be overwritten")
+	}
+	if withCover.Cover != "/metadata/123_poster.jpg" {
+		t.Fatalf("cover changed unexpectedly: %q", withCover.Cover)
+	}
+
+	// Gera thumbnail quando não há capa
+	item := VideoItem{Title: "Sem Capa", Path: "/media/filmes/SemCapa.mp4", Duration: 3}
+	if !srv.ensureThumbnailForItem(&item) {
+		t.Fatalf("expected thumbnail to be generated")
+	}
+	if !strings.HasPrefix(item.Cover, "/metadata/thumb_") || !strings.HasSuffix(item.Cover, ".jpg") {
+		t.Fatalf("unexpected thumbnail cover URL: %q", item.Cover)
+	}
+	thumbFile := filepath.Join(srv.metadataDir, strings.TrimPrefix(item.Cover, "/metadata/"))
+	info, err := os.Stat(thumbFile)
+	if err != nil || info.Size() == 0 {
+		t.Fatalf("expected non-empty thumbnail file at %s: %v", thumbFile, err)
 	}
 }

@@ -339,7 +339,7 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	s.catalogMu.RLock()
 	for _, items := range s.catalog.Collections {
 		for _, it := range items {
-			if it.TMDBID != 0 || it.MetaChecked || it.VideoCodec != "" || it.Incompatible || it.BackupPath != "" || it.ConversionStatus != "" {
+			if it.TMDBID != 0 || it.MetaChecked || it.VideoCodec != "" || it.Incompatible || it.BackupPath != "" || it.ConversionStatus != "" || strings.HasPrefix(it.Cover, "/metadata/") {
 				prevByPath[it.Path] = it
 			}
 		}
@@ -358,6 +358,7 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 	totalVideos := 0
 	totalProbed := 0
 	totalIncompatible := 0
+	totalThumbs := 0
 	for _, name := range colOrder {
 		root := colRoots[name]
 		items, err := scanCollectionDir(name, root)
@@ -368,6 +369,7 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 		}
 		colProbed := 0
 		colIncompatible := 0
+		colThumbs := 0
 		for i := range items {
 			if prev, ok := prevByPath[items[i].Path]; ok {
 				items[i].TMDBID = prev.TMDBID
@@ -394,6 +396,11 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 				s.probeCompatibilityForItem(&items[i])
 				colProbed++
 			}
+			if items[i].Cover == "" {
+				if s.ensureThumbnailForItem(&items[i]) {
+					colThumbs++
+				}
+			}
 			if items[i].Incompatible {
 				colIncompatible++
 			}
@@ -401,10 +408,11 @@ func (s *Server) rescanAll() (CatalogCacheFile, error) {
 		totalVideos += len(items)
 		totalProbed += colProbed
 		totalIncompatible += colIncompatible
-		log.Printf("[rescan] coleção %q: %d vídeo(s), %d analisado(s) com ffprobe, %d incompatível(is)", name, len(items), colProbed, colIncompatible)
+		totalThumbs += colThumbs
+		log.Printf("[rescan] coleção %q: %d vídeo(s), %d analisado(s) com ffprobe, %d incompatível(is), %d thumbnail(s) gerado(s)", name, len(items), colProbed, colIncompatible, colThumbs)
 		newCols[name] = items
 	}
-	log.Printf("[rescan] concluído: %d vídeo(s), %d analisado(s), %d incompatível(is)", totalVideos, totalProbed, totalIncompatible)
+	log.Printf("[rescan] concluído: %d vídeo(s), %d analisado(s), %d incompatível(is), %d thumbnail(s) gerado(s)", totalVideos, totalProbed, totalIncompatible, totalThumbs)
 
 	cache := CatalogCacheFile{
 		UpdatedAt:   time.Now().UTC(),

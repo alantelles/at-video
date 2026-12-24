@@ -508,6 +508,106 @@ func (s *Server) mediaURLToAbsPath(mediaURL string) (string, error) {
 	return absTarget, nil
 }
 
+func pickThumbnailTimestamp(duration float64) float64 {
+	if duration <= 0 {
+		return 10.0
+	}
+	if duration < 10.0 {
+		return duration * 0.5
+	}
+	ts := duration * 0.1
+	if ts < 5.0 {
+		return 5.0
+	}
+	if ts > 600.0 {
+		return 600.0
+	}
+	return ts
+}
+
+func (s *Server) ensureThumbnailForItem(item *VideoItem) bool {
+	if item == nil || item.Cover != "" {
+		return false
+	}
+	absVideo, err := s.mediaURLToAbsPath(item.Path)
+	if err != nil {
+		return false
+	}
+	info, err := os.Stat(absVideo)
+	if err != nil || info.IsDir() {
+		return false
+	}
+
+	key := fmt.Sprintf("%s|%d|%d", absVideo, info.Size(), info.ModTime().Unix())
+	sum := sha256.Sum256([]byte(key))
+	thumbName := "thumb_" + hex.EncodeToString(sum[:8]) + ".jpg"
+	thumbPath := filepath.Join(s.metadataDir, thumbName)
+	thumbURL := "/metadata/" + thumbName
+
+	if existing, err := os.Stat(thumbPath); err == nil && existing.Size() > 0 {
+		item.Cover = thumbURL
+		return false
+	}
+
+	if err := os.MkdirAll(s.metadataDir, 0o755); err != nil {
+		return false
+	}
+
+	ts := pickThumbnailTimestamp(item.Duration)
+	tmpPath := thumbPath + ".tmp.jpg"
+	_ = os.Remove(tmpPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "ffmpeg",
+		"-nostdin", "-y", "-v", "error",
+		"-ss", fmt.Sprintf("%.2f", ts),
+		"-i", absVideo,
+		"-frames:v", "1",
+		"-vf", "scale='min(640,iw)':-2",
+		"-q:v", "4",
+		"-f", "image2",
+		tmpPath,
+	)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		_ = os.Remove(tmpPath)
+		// Fallback para início do vídeo se o seek falhar em arquivo muito curto
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel2()
+		cmd2 := exec.CommandContext(ctx2, "ffmpeg",
+			"-nostdin", "-y", "-v", "error",
+			"-i", absVideo,
+			"-frames:v", "1",
+			"-vf", "scale='min(640,iw)':-2",
+			"-q:v", "4",
+			"-f", "image2",
+			tmpPath,
+		)
+		var stderr2 bytes.Buffer
+		cmd2.Stderr = &stderr2
+		if err2 := cmd2.Run(); err2 != nil {
+			_ = os.Remove(tmpPath)
+			log.Printf("[rescan] aviso: falha ao extrair thumbnail de %s: %v (%s)", filepath.Base(absVideo), err2, strings.TrimSpace(stderr2.String()))
+			return false
+		}
+	}
+
+	outInfo, err := os.Stat(tmpPath)
+	if err != nil || outInfo.Size() == 0 {
+		_ = os.Remove(tmpPath)
+		return false
+	}
+	if err := os.Rename(tmpPath, thumbPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return false
+	}
+
+	item.Cover = thumbURL
+	return true
+}
+
 func (s *Server) extractAllSubtitles(collectionFilter string) (videosChecked, extracted, skipped, failed int) {
 	s.catalogMu.RLock()
 	colNames := make([]string, 0, len(s.catalog.Collections))
