@@ -115,6 +115,7 @@ const playBtn = document.getElementById("play-btn");
 const restartBtn = document.getElementById("restart-btn");
 const likeBtn = document.getElementById("like-btn");
 const watchedBtn = document.getElementById("watched-btn");
+const copyDetailLinkBtn = document.getElementById("copy-detail-link-btn");
 const convertMediaBtn = document.getElementById("convert-media-btn");
 const deleteBackupBtn = document.getElementById("delete-backup-btn");
 const detailConvertStatus = document.getElementById("detail-convert-status");
@@ -151,6 +152,7 @@ const subtitleOffsetMinus = document.getElementById("subtitle-offset-minus");
 const subtitleOffsetPlus = document.getElementById("subtitle-offset-plus");
 const subtitleOffsetValue = document.getElementById("subtitle-offset-value");
 const subtitleStatus = document.getElementById("subtitle-status");
+const copyPlayerLinkBtn = document.getElementById("copy-player-link-btn");
 const streamSeekBar = document.getElementById("stream-seek-bar");
 const streamSeekRange = document.getElementById("stream-seek-range");
 const streamTimeCurrent = document.getElementById("stream-time-current");
@@ -307,7 +309,7 @@ function renderProfilesPicker(profiles) {
           body: JSON.stringify({ username: profile.username }),
         });
         if (resp.ok) {
-          await loadCatalog();
+          await loadCatalog({ applyRoute: true });
           return;
         }
         if (resp.status === 401) {
@@ -701,6 +703,9 @@ function saveCurrentPlaybackProgress({ force = false, keepalive = false, finishe
     },
     { keepalive }
   );
+  if (!finished && !keepalive) {
+    replacePlayerTimeInUrl(cur);
+  }
 }
 
 function stopProgressSaveTimer() {
@@ -785,20 +790,38 @@ function renderDetailContent(item, collectionName) {
   }
 }
 
-function openDetail(item, collectionName) {
+function openDetail(item, collectionName, { historyMode = "push" } = {}) {
   tmdbPanel.classList.add("hidden");
   tmdbResults.innerHTML = "";
   tmdbStatus.classList.add("hidden");
   renderDetailContent(item, collectionName);
+  adminView.classList.add("hidden");
   appView.classList.add("hidden");
   detailView.classList.remove("hidden");
   window.scrollTo({ top: 0 });
+  if (historyMode !== "none") {
+    syncUrl(getDetailUrl(item, collectionName), historyMode, {
+      atVideo: true,
+      view: "detail",
+      from: historyMode === "push" ? "catalog" : null,
+    });
+  }
 }
 
-function closeDetail() {
+function closeDetail({ historyMode = "smart" } = {}) {
+  if (historyMode === "smart" && window.history.state && window.history.state.from === "catalog") {
+    window.history.back();
+    return;
+  }
   selectedItem = null;
   detailView.classList.add("hidden");
   appView.classList.remove("hidden");
+  if (historyMode !== "none") {
+    syncUrl(getCatalogUrl(), historyMode === "smart" ? "replace" : historyMode, {
+      atVideo: true,
+      view: "catalog",
+    });
+  }
 }
 
 function lockLandscapeIfSupported() {
@@ -895,6 +918,7 @@ function seekToTime(targetSec) {
   videoPlayer.currentTime = clamped;
   streamSeekRange.value = String(Math.floor(clamped));
   streamTimeCurrent.textContent = formatClockTime(clamped);
+  replacePlayerTimeInUrl(clamped);
 }
 
 function setSubtitleStatus(text, isError = false) {
@@ -1398,7 +1422,7 @@ subtitleTrackSelect.addEventListener("change", () => {
   applySelectedSubtitle(subtitleTrackSelect.value);
 });
 
-function openPlayer(item, startAt = 0) {
+function openPlayer(item, startAt = 0, { historyMode = "push" } = {}) {
   tracksRequestSeq += 1;
   const seq = tracksRequestSeq;
   currentPlayerItem = item;
@@ -1425,6 +1449,13 @@ function openPlayer(item, startAt = 0) {
     );
   }
   playerModal.classList.remove("hidden");
+  if (historyMode !== "none") {
+    syncUrl(getPlayerUrl(item, startAt), historyMode, {
+      atVideo: true,
+      view: "player",
+      from: historyMode === "push" ? "detail" : null,
+    });
+  }
   videoPlayer.play().catch(() => {
     // Autoplay pode ser bloqueado pelo navegador até interação adicional.
   });
@@ -1434,9 +1465,14 @@ function openPlayer(item, startAt = 0) {
   loadTracksForItem(item, seq);
 }
 
-function closePlayer() {
+function closePlayer({ historyMode = "none" } = {}) {
+  if (historyMode === "smart" && window.history.state && window.history.state.from === "detail") {
+    window.history.back();
+    return;
+  }
   stopProgressSaveTimer();
-  if (currentPlayerItem) {
+  const closingItem = currentPlayerItem;
+  if (closingItem) {
     saveCurrentPlaybackProgress({ force: true, keepalive: true });
   }
   tracksRequestSeq += 1;
@@ -1460,11 +1496,29 @@ function closePlayer() {
     updateDetailUserStateUI(selectedItem);
   }
   renderActiveCollection();
+  if (historyMode !== "none") {
+    if (selectedItem) {
+      syncUrl(getDetailUrl(selectedItem, selectedCollectionName), "replace", {
+        atVideo: true,
+        view: "detail",
+      });
+    } else if (closingItem) {
+      const match = findItemByPath(closingItem.path);
+      if (match) {
+        openDetail(match.item, match.collectionName, { historyMode: "replace" });
+      } else {
+        syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
+      }
+    } else {
+      syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
+    }
+  }
 }
 
 videoPlayer.addEventListener("pause", () => {
   if (currentPlayerItem && !videoPlayer.ended) {
     saveCurrentPlaybackProgress({ force: true });
+    replacePlayerTimeInUrl(getEffectiveCurrentTime());
   }
 });
 
@@ -1644,7 +1698,22 @@ tmdbSearchForm.addEventListener("submit", (event) => {
   }
 });
 
-backBtn.addEventListener("click", closeDetail);
+backBtn.addEventListener("click", () => closeDetail({ historyMode: "smart" }));
+if (copyDetailLinkBtn) {
+  copyDetailLinkBtn.addEventListener("click", () => {
+    if (!selectedItem) return;
+    const url = new URL(getDetailUrl(selectedItem, selectedCollectionName), window.location.origin).toString();
+    copyTextWithFeedback(url, copyDetailLinkBtn, "Copiar link");
+  });
+}
+if (copyPlayerLinkBtn) {
+  copyPlayerLinkBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (!currentPlayerItem) return;
+    const url = new URL(getPlayerUrl(currentPlayerItem, getEffectiveCurrentTime()), window.location.origin).toString();
+    copyTextWithFeedback(url, copyPlayerLinkBtn, "Link", "Copiado!");
+  });
+}
 playBtn.addEventListener("click", () => {
   if (!selectedItem) return;
   const st = getUserState(selectedItem.path);
@@ -1760,7 +1829,7 @@ deleteBackupBtn.addEventListener("click", async () => {
     deleteBackupBtn.disabled = false;
   }
 });
-playerBackBtn.addEventListener("click", closePlayer);
+playerBackBtn.addEventListener("click", () => closePlayer({ historyMode: "smart" }));
 closePlayerBtn.addEventListener("pointerdown", (event) => {
   event.stopPropagation();
 });
@@ -1771,11 +1840,11 @@ closePlayerBtn.addEventListener("click", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (!playerModal.classList.contains("hidden")) {
-      closePlayer();
+      closePlayer({ historyMode: "smart" });
     } else if (!detailView.classList.contains("hidden")) {
-      closeDetail();
+      closeDetail({ historyMode: "smart" });
     } else if (!adminView.classList.contains("hidden")) {
-      closeAdmin();
+      closeAdmin({ historyMode: "smart" });
     }
   }
 });
@@ -2141,7 +2210,7 @@ function renderCatalog(data) {
   ensureConversionPolling();
 }
 
-async function loadCatalog() {
+async function loadCatalog({ applyRoute = false } = {}) {
   try {
     const response = await fetch("/api/catalog", { credentials: "same-origin" });
     if (response.status === 401) {
@@ -2154,6 +2223,9 @@ async function loadCatalog() {
     const data = await response.json();
     showApp(data.username, data.role, data.theme);
     renderCatalog(data);
+    if (applyRoute) {
+      applyRouteFromUrl();
+    }
     if (!isAdminUser()) {
       fetchProfiles().then(updateSwitchProfileVisibility);
     }
@@ -2201,7 +2273,7 @@ loginForm.addEventListener("submit", async (event) => {
     }
 
     loginForm.reset();
-    await loadCatalog();
+    await loadCatalog({ applyRoute: true });
   } catch {
     loginError.textContent = "Não foi possível conectar ao servidor.";
     loginError.classList.remove("hidden");
@@ -2570,7 +2642,7 @@ async function loadAdminSettings() {
   return true;
 }
 
-async function openAdmin() {
+async function openAdmin({ historyMode = "push" } = {}) {
   if (!isAdminUser()) return;
   setAdminFeedback("");
   closeUserForm();
@@ -2578,18 +2650,35 @@ async function openAdmin() {
   appView.classList.add("hidden");
   detailView.classList.add("hidden");
   adminView.classList.remove("hidden");
+  if (historyMode !== "none") {
+    syncUrl(getAdminUrl(), historyMode, {
+      atVideo: true,
+      view: "admin",
+      from: historyMode === "push" ? "catalog" : null,
+    });
+  }
   await Promise.all([loadAdminUsers(), loadAdminCollections(), loadAdminSettings()]);
 }
 
-async function closeAdmin() {
+async function closeAdmin({ historyMode = "smart" } = {}) {
+  if (historyMode === "smart" && window.history.state && window.history.state.from === "catalog") {
+    window.history.back();
+    return;
+  }
   closeUserForm();
   closeCollectionForm();
   adminView.classList.add("hidden");
   await loadCatalog();
+  if (historyMode !== "none") {
+    syncUrl(getCatalogUrl(), historyMode === "smart" ? "replace" : historyMode, {
+      atVideo: true,
+      view: "catalog",
+    });
+  }
 }
 
-adminBtn.addEventListener("click", openAdmin);
-adminBackBtn.addEventListener("click", closeAdmin);
+adminBtn.addEventListener("click", () => openAdmin());
+adminBackBtn.addEventListener("click", () => closeAdmin({ historyMode: "smart" }));
 adminNewUserBtn.addEventListener("click", () => openUserForm(null));
 userFormCancelBtn.addEventListener("click", closeUserForm);
 adminNewCollectionBtn.addEventListener("click", () => openCollectionForm(null));
@@ -2751,4 +2840,223 @@ logoutBtn.addEventListener("click", async () => {
   }
 });
 
-loadCatalog();
+function parseTimeParam(raw) {
+  if (raw === null || raw === undefined) return 0;
+  const text = String(raw).trim().toLowerCase();
+  if (!text) return 0;
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    return Math.max(0, Math.floor(Number(text)));
+  }
+  const hmsMatch = text.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  if (hmsMatch && (hmsMatch[1] || hmsMatch[2] || hmsMatch[3])) {
+    const h = Number(hmsMatch[1] || 0);
+    const m = Number(hmsMatch[2] || 0);
+    const s = Number(hmsMatch[3] || 0);
+    return h * 3600 + m * 60 + s;
+  }
+  const colonParts = text.split(":");
+  if (colonParts.length === 2 || colonParts.length === 3) {
+    if (colonParts.every((p) => /^\d+$/.test(p))) {
+      const nums = colonParts.map(Number);
+      if (nums.length === 2) {
+        return nums[0] * 60 + nums[1];
+      }
+      return nums[0] * 3600 + nums[1] * 60 + nums[2];
+    }
+  }
+  return 0;
+}
+
+function getCatalogUrl() {
+  const params = new URLSearchParams();
+  if (activeCollectionName) {
+    params.set("col", activeCollectionName);
+  }
+  if (catalogSearchQuery.trim()) {
+    params.set("q", catalogSearchQuery.trim());
+  } else if (activeLetter && activeLetter !== "A") {
+    params.set("letra", activeLetter);
+  }
+  const qs = params.toString();
+  return window.location.pathname + (qs ? `?${qs}` : "");
+}
+
+function getDetailUrl(item, collectionName) {
+  const params = new URLSearchParams();
+  params.set("filme", item.path);
+  if (collectionName) {
+    params.set("col", collectionName);
+  }
+  return `${window.location.pathname}?${params.toString()}`;
+}
+
+function getPlayerUrl(item, timeSec = 0) {
+  const params = new URLSearchParams();
+  params.set("assistir", item.path);
+  const t = Math.floor(Number(timeSec || 0));
+  if (t > 0) {
+    params.set("t", String(t));
+  }
+  return `${window.location.pathname}?${params.toString()}`;
+}
+
+function getAdminUrl() {
+  return `${window.location.pathname}?admin=1`;
+}
+
+function syncUrl(url, mode = "push", state = null) {
+  if (mode === "none") return;
+  const target = new URL(url, window.location.origin);
+  if (mode === "replace") {
+    window.history.replaceState(state, "", target.pathname + target.search);
+    return;
+  }
+  if (window.location.search !== target.search || window.location.pathname !== target.pathname) {
+    window.history.pushState(state, "", target.pathname + target.search);
+  }
+}
+
+function replacePlayerTimeInUrl(timeSec) {
+  if (!currentPlayerItem || playerModal.classList.contains("hidden")) return;
+  const nextUrl = getPlayerUrl(currentPlayerItem, timeSec);
+  syncUrl(nextUrl, "replace", window.history.state);
+}
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function findItemByPath(targetPath) {
+  if (!targetPath) return null;
+  const decodedTarget = safeDecode(targetPath);
+  for (const col of currentCollections) {
+    if (!Array.isArray(col.items)) continue;
+    const found = col.items.find(
+      (it) => it.path === targetPath || safeDecode(it.path) === decodedTarget
+    );
+    if (found) {
+      return { item: found, collectionName: col.name };
+    }
+  }
+  return null;
+}
+
+async function copyTextWithFeedback(text, btn, defaultLabel, copiedLabel = "Link copiado!") {
+  if (!text) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+  }
+  if (ok && btn) {
+    btn.textContent = copiedLabel;
+    setTimeout(() => {
+      btn.textContent = defaultLabel;
+    }, 2000);
+  }
+}
+
+function applyRouteFromUrl() {
+  if (!currentUsername) return;
+  const params = new URLSearchParams(window.location.search);
+  const isAdminRoute = params.get("admin") === "1";
+  const playPath = params.get("assistir");
+  const detailPath = params.get("filme");
+  const colParam = params.get("col");
+  const letterParam = params.get("letra");
+  const queryParam = params.get("q");
+
+  if (isAdminRoute && isAdminUser()) {
+    if (!playerModal.classList.contains("hidden")) {
+      closePlayer({ historyMode: "none" });
+    }
+    openAdmin({ historyMode: "none" });
+    return;
+  }
+
+  if (playPath) {
+    const match = findItemByPath(playPath);
+    if (match) {
+      const startAt = parseTimeParam(params.get("t"));
+      activeCollectionName = match.collectionName;
+      renderTabs();
+      renderActiveCollection();
+      openDetail(match.item, match.collectionName, { historyMode: "none" });
+      openPlayer(match.item, startAt, { historyMode: "none" });
+      return;
+    }
+  }
+
+  if (detailPath) {
+    const match = findItemByPath(detailPath);
+    if (match) {
+      if (!playerModal.classList.contains("hidden")) {
+        closePlayer({ historyMode: "none" });
+      }
+      activeCollectionName = match.collectionName;
+      renderTabs();
+      renderActiveCollection();
+      openDetail(match.item, match.collectionName, { historyMode: "none" });
+      return;
+    }
+  }
+
+  if (!playerModal.classList.contains("hidden")) {
+    closePlayer({ historyMode: "none" });
+  }
+  selectedItem = null;
+  detailView.classList.add("hidden");
+  adminView.classList.add("hidden");
+  appView.classList.remove("hidden");
+
+  if (colParam && currentCollections.some((c) => c.name === colParam)) {
+    activeCollectionName = colParam;
+  }
+  if (queryParam !== null) {
+    catalogSearchQuery = queryParam;
+    catalogSearchInput.value = queryParam;
+    catalogSearchClear.classList.toggle("hidden", !queryParam);
+  } else {
+    catalogSearchQuery = "";
+    catalogSearchInput.value = "";
+    catalogSearchClear.classList.add("hidden");
+  }
+  if (letterParam) {
+    const upper = letterParam.toUpperCase();
+    if (upper === "ALL" || INDEX_LETTERS.includes(upper)) {
+      activeLetter = upper;
+    }
+  }
+  renderTabs();
+  renderActiveCollection();
+}
+
+window.addEventListener("popstate", () => {
+  if (!currentUsername) return;
+  applyRouteFromUrl();
+});
+
+loadCatalog({ applyRoute: true });
