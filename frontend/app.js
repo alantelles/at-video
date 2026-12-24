@@ -2058,6 +2058,7 @@ function renderLetterIndex(items) {
         catalogSearchClear.classList.add("hidden");
       }
       renderActiveCollection();
+      syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
     });
     letterIndexEl.appendChild(btn);
   }
@@ -2078,6 +2079,7 @@ function renderLetterIndex(items) {
       catalogSearchClear.classList.add("hidden");
     }
     renderActiveCollection();
+    syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
   });
   letterIndexEl.appendChild(allBtn);
 }
@@ -2142,6 +2144,7 @@ catalogSearchInput.addEventListener("input", () => {
   catalogSearchQuery = catalogSearchInput.value;
   catalogSearchClear.classList.toggle("hidden", !catalogSearchQuery);
   renderActiveCollection();
+  syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
 });
 
 catalogSearchClear.addEventListener("click", () => {
@@ -2150,6 +2153,7 @@ catalogSearchClear.addEventListener("click", () => {
   catalogSearchClear.classList.add("hidden");
   catalogSearchInput.focus();
   renderActiveCollection();
+  syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
 });
 
 function renderTabs() {
@@ -2178,6 +2182,7 @@ function renderTabs() {
       activeLetter = "A";
       renderTabs();
       renderActiveCollection();
+      syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
     });
 
     collectionTabsEl.appendChild(btn);
@@ -2874,16 +2879,20 @@ function getCatalogUrl() {
   }
   if (catalogSearchQuery.trim()) {
     params.set("q", catalogSearchQuery.trim());
-  } else if (activeLetter && activeLetter !== "A") {
+  } else if (activeLetter && activeLetter !== "ALL") {
     params.set("letra", activeLetter);
   }
   const qs = params.toString();
   return window.location.pathname + (qs ? `?${qs}` : "");
 }
 
+function getItemKey(item) {
+  return item && item.id ? item.id : item.path;
+}
+
 function getDetailUrl(item, collectionName) {
   const params = new URLSearchParams();
-  params.set("filme", item.path);
+  params.set("filme", getItemKey(item));
   if (collectionName) {
     params.set("col", collectionName);
   }
@@ -2892,7 +2901,7 @@ function getDetailUrl(item, collectionName) {
 
 function getPlayerUrl(item, timeSec = 0) {
   const params = new URLSearchParams();
-  params.set("assistir", item.path);
+  params.set("assistir", getItemKey(item));
   const t = Math.floor(Number(timeSec || 0));
   if (t > 0) {
     params.set("t", String(t));
@@ -2930,13 +2939,17 @@ function safeDecode(value) {
   }
 }
 
-function findItemByPath(targetPath) {
-  if (!targetPath) return null;
-  const decodedTarget = safeDecode(targetPath);
+function findItemByPath(targetKey) {
+  if (!targetKey) return null;
+  const decodedTarget = safeDecode(targetKey);
   for (const col of currentCollections) {
     if (!Array.isArray(col.items)) continue;
+    const byId = col.items.find((it) => it.id && it.id === targetKey);
+    if (byId) {
+      return { item: byId, collectionName: col.name };
+    }
     const found = col.items.find(
-      (it) => it.path === targetPath || safeDecode(it.path) === decodedTarget
+      (it) => it.path === targetKey || safeDecode(it.path) === decodedTarget
     );
     if (found) {
       return { item: found, collectionName: col.name };
@@ -3049,9 +3062,12 @@ function applyRouteFromUrl() {
     if (upper === "ALL" || INDEX_LETTERS.includes(upper)) {
       activeLetter = upper;
     }
+  } else if (colParam && queryParam === null) {
+    activeLetter = "ALL";
   }
   renderTabs();
   renderActiveCollection();
+  syncUrl(getCatalogUrl(), "replace", { atVideo: true, view: "catalog" });
 }
 
 window.addEventListener("popstate", () => {

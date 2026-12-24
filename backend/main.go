@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/md5"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -91,6 +92,7 @@ func isAdmin(user User) bool {
 }
 
 type VideoItem struct {
+	ID               string  `json:"id,omitempty"`
 	Title            string  `json:"title"`
 	Path             string  `json:"path"`
 	Cover            string  `json:"cover,omitempty"`
@@ -278,6 +280,11 @@ func newServer(cfg Config, frontendRoot, cachePath string, collections map[strin
 	}
 }
 
+func computeMediaID(mediaPath string) string {
+	sum := md5.Sum([]byte(mediaPath))
+	return hex.EncodeToString(sum[:5])
+}
+
 func (s *Server) loadCatalogCache() error {
 	data, err := os.ReadFile(s.cachePath)
 	if err != nil {
@@ -290,6 +297,14 @@ func (s *Server) loadCatalogCache() error {
 	}
 	if cache.Collections == nil {
 		cache.Collections = make(map[string][]VideoItem)
+	}
+	for colName, items := range cache.Collections {
+		for i := range items {
+			if items[i].ID == "" && items[i].Path != "" {
+				items[i].ID = computeMediaID(items[i].Path)
+			}
+		}
+		cache.Collections[colName] = items
 	}
 
 	s.catalogMu.Lock()
@@ -694,9 +709,11 @@ func scanCollectionDir(collectionName, collectionRoot string) ([]VideoItem, erro
 				continue
 			}
 
+			mediaPath := encodeMediaURL(collectionName, relVidPath)
 			item := VideoItem{
+				ID:    computeMediaID(mediaPath),
 				Title: deriveTitle(fullVidPath, collectionRoot),
-				Path:  encodeMediaURL(collectionName, relVidPath),
+				Path:  mediaPath,
 			}
 
 			if coverName := findCoverForVideo(vid, content.images, len(content.videos)); coverName != "" {
@@ -765,6 +782,9 @@ func (s *Server) handleCatalog(w http.ResponseWriter, r *http.Request) {
 			items = make([]VideoItem, len(cached))
 			copy(items, cached)
 			for i := range items {
+				if items[i].ID == "" && items[i].Path != "" {
+					items[i].ID = computeMediaID(items[i].Path)
+				}
 				if p, ok := s.getConversionProgress(items[i].Path); ok {
 					pCopy := p
 					items[i].ConversionProgress = &pCopy

@@ -483,6 +483,7 @@ func (s *Server) runBackgroundConversion(origMediaPath string) {
 
 	s.updateCatalogItem(origMediaPath, func(it *VideoItem) {
 		it.Path = newMediaURL
+		it.ID = computeMediaID(newMediaURL)
 		it.VideoCodec = outCodec
 		it.Incompatible = false
 		it.ConversionStatus = "done"
